@@ -1,0 +1,13 @@
+{
+  "name": "Missing Person Search",
+  "brand": "BRING THEM HOME",
+  "personName": "",
+  "location": "",
+  "slug": "case",
+  "photos": {
+    "card": "person.svg",
+    "banner": "person.svg",
+    "lightbox": "person.svg",
+    "share": "person.svg"
+  }
+}

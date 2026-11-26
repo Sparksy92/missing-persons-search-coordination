@@ -1,0 +1,9 @@
+{
+  "name": "missing-persons-search-coordination",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "description": "Private search-coordination console for missing-person cases \u2014 zero runtime dependencies (Node.js + SQLite + SSE)",
+  "license": "MIT"
+}

@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#08141f" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
+    <meta name="description" content="Private search coordination. Report sightings; the search team coordinates securely." />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" />
+    <title>{{CASE_NAME}} · Search Coordination</title>
+    <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/ops.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#overview" aria-label="{{CASE_NAME}}">
+          <img class="brand-logo" src="/logo.png" alt="" width="48" height="48" />
+          <span><strong>{{CASE_BRAND}}</strong></span>
+        </a>
+        <div class="topbar-meta">
+          <span class="live-indicator" id="live-indicator"><i></i> <span id="live-label">READY</span></span>
+          <span class="topbar-divider" aria-hidden="true"></span>
+          <span class="last-sync" id="last-sync"></span>
+        </div>
+        <div class="topbar-auth" id="topbar-auth">
+          <button class="button button-secondary button-small" id="btn-share" data-action="share">Share</button>
+          <button class="button button-primary button-small" id="btn-unlock" data-action="signin">Sign in</button>
+          <div class="user-chip hidden" id="user-chip">
+            <span class="user-avatar" id="user-avatar">?</span>
+            <span class="user-meta"><strong id="user-name">—</strong><small id="user-role">—</small></span>
+            <button class="icon-button" id="btn-settings" data-action="open-settings" aria-label="Settings" title="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2.4"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2.4"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="7" cy="17" r="2.4"/></svg></button>
+            <button class="icon-button" id="btn-signout" data-action="signout" aria-label="Sign out" title="Sign out"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></button>
+            <button class="icon-button notify-btn" id="btn-notify" data-action="enable-notify" aria-label="Enable activity alerts" title="Enable activity alerts" hidden>🔔</button>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        <!-- ============ CIVILIAN VIEW — report intake only ============ -->
+        <section id="civilian-view" class="civilian-view">
+          <div class="civilian-hero">
+            <p class="eyebrow">ACTIVE SEARCH</p>
+            <h1>If you saw something,<br /><em>tell the team.</em></h1>
+            <p class="hero-lede">{{REPORT_LEDE}}</p>
+          </div>
+
+          <div class="civilian-grid">
+            <form class="report-card" id="civilian-report-form" novalidate>
+              <h2>Report a sighting</h2>
+              <p class="report-sub">Only share what you directly observed. Do not investigate, follow, or confront anyone.</p>
+
+              <label class="field">
+                <span>What did you see? <b>*</b></span>
+                <textarea name="detail" required minlength="10" maxlength="800"
+                  placeholder="Person, clothing, direction of travel, vehicle — describe only what you saw."></textarea>
+                <small>Never include someone's name, phone number, or home address.</small>
+              </label>
+
+              <div class="field-row">
+                <label class="field">
+                  <span>When? <b>*</b></span>
+                  <input name="whenText" required maxlength="80" placeholder="e.g. Today, around 10:15 AM" />
+                </label>
+                <label class="field">
+                  <span>Broad area</span>
+                  <input name="areaText" maxlength="120" placeholder="e.g. North of the rail bridge" />
+                </label>
+              </div>
+
+              <div class="field-row">
+                <label class="field">
+                  <span>Direction of travel (optional)</span>
+                  <input name="direction" maxlength="80" placeholder="e.g. heading east on foot" />
+                </label>
+                <label class="field">
+                  <span>How sure are you?</span>
+                  <select name="confidence">
+                    <option value="">Select…</option>
+                    <option value="certain">I am certain</option>
+                    <option value="likely">I am fairly sure</option>
+                    <option value="unsure">I am not sure</option>
+                  </select>
+                </label>
+              </div>
+
+              <label class="field">
+                <span>How do you know?</span>
+                <select name="observedVia">
+                  <option value="self">I saw it myself</option>
+                  <option value="other">Someone told me</option>
+                  <option value="item">I found something (item, photo, etc.)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span>Safe contact method (optional)</span>
+                <input name="contact" maxlength="120" placeholder="e.g. initials + phone last-4 — visible to reviewers only" />
+              </label>
+
+              <div class="field">
+                <span>Pin the spot on the map (optional)</span>
+                <div id="civilian-pin-map" class="report-pin-map"></div>
+                <input type="hidden" name="lat" id="civilian-pin-lat" />
+                <input type="hidden" name="lng" id="civilian-pin-lng" />
+                <span class="pin-hint" id="civilian-pin-status">Tap the map to drop a pin — it helps investigators pinpoint the area.</span>
+              </div>
+
+              <div class="hp-field" aria-hidden="true"><label>Website<input name="website" tabindex="-1" autocomplete="off" /></label></div>
+
+              <button class="button button-primary button-full" type="submit">Submit report for review</button>
+              <p class="form-fineprint">Reports are reviewed for accuracy before use. Submitting false information may harm the search and could have legal consequences.</p>
+            </form>
+
+            <aside class="civilian-side">
+              <div class="guidance-card missing-person-card">
+                <img src="{{PHOTO_CARD}}" alt="Photo of {{PERSON_ALT}}" class="missing-person-photo enlargeable" data-action="enlarge-photo" title="Tap to enlarge" />
+                <p class="eyebrow">WE'RE LOOKING FOR</p>
+                <h2>{{HAVE_YOU_SEEN}}</h2>
+                <p>Check the photo, then report what you saw — even a brief or uncertain sighting helps the team.</p>
+              </div>
+              <div class="guidance-card">
+                <p class="eyebrow">IF SOMEONE IS IN DANGER</p>
+                <h2>Call emergency services.</h2>
+                <p>This form is <strong>actively monitored</strong> — every report reaches the search team immediately. Call your local emergency number only if someone is in immediate danger; otherwise report here and investigators will respond.</p>
+              </div>
+              <div class="guidance-card">
+                <p class="eyebrow">GOOD REPORTS</p>
+                <h2>Facts beat theories.</h2>
+                <ul class="rule-list compact">
+                  <li><b>✓</b><span>What you saw, not what you think it means.</span></li>
+                  <li><b>✓</b><span>When it happened and a broad area.</span></li>
+                  <li><b>✓</b><span>How sure you are — honest uncertainty helps.</span></li>
+                  <li><b>✓</b><span>Never approach, follow, or post identities.</span></li>
+                </ul>
+                <button class="text-link" data-action="open-safety">Full safety rules <span>↗</span></button>
+              </div>
+              <div class="guidance-card civilian-team-card">
+                <p class="eyebrow">SEARCH TEAM</p>
+                <h2>Investigators &amp; family</h2>
+                <p>Investigators sign in with a personal account; family uses the shared passphrase — live map, check-ins, tasks, and report review.</p>
+                <button class="button button-secondary" data-action="signin">Sign in</button>
+              </div>
+            </aside>
+          </div>
+
+          <div class="report-done hidden" id="report-done">
+            <div class="report-done-card">
+              <div class="report-done-icon">✓</div>
+              <h2>Report received.</h2>
+              <p>The search team will review it for accuracy. You do not need to do anything else — do not repost it publicly or investigate on your own.</p>
+              <button class="button button-secondary" id="btn-report-another">Submit another report</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ OPS VIEW — team & admin application ============ -->
+        <div id="ops-view" hidden>
+          <nav class="view-nav" id="view-nav" aria-label="Dashboard sections">
+            <button type="button" class="view-tab active" data-view="overview">Overview</button>
+            <button type="button" class="view-tab" data-view="sightings">Sightings</button>
+            <button type="button" class="view-tab" data-view="tasks" data-min-tier="investigator" hidden>Tasks</button>
+            <button type="button" class="view-tab" data-view="chat">Chat</button>
+            <button type="button" class="view-tab" data-view="photos" data-min-tier="investigator" hidden>Photos</button>
+            <button type="button" class="view-tab" data-view="access" data-min-tier="investigator" hidden>Access</button>
+            <button type="button" class="view-tab" data-view="admin" data-min-tier="admin" hidden>Admin</button>
+          </nav>
+
+          <div class="view" data-view="overview">
+          <section class="hero" id="overview">
+            <div class="hero-copy">
+              <p class="eyebrow">ACTIVE SEARCH COORDINATION</p>
+              <h1>Bring the right eyes<br /><em>to the right places.</em></h1>
+              <p class="hero-lede">{{HERO_LEDE}}</p>
+              <div class="hero-actions">
+                <button class="button button-primary" data-action="report-sighting">Report a sighting</button>
+                <button class="button button-secondary" data-action="checkin">Check in to search</button>
+              </div>
+              <div class="hero-note"><span class="shield-icon" aria-hidden="true">✦</span> Responder locations are visible only to unlocked team accounts — never to the public.</div>
+            </div>
+            <div class="case-banner">
+              <img class="case-banner-photo enlargeable" src="{{PHOTO_BANNER}}" alt="{{PERSON_ALT}}" data-action="enlarge-photo" title="Tap to enlarge" />
+              <span class="case-banner-item case-banner-live"><i></i> ACTIVE SEARCH · OPEN</span>
+              <span class="case-banner-item"><span class="case-banner-label">STATUS</span><strong id="case-status">Search in progress</strong></span>
+              <span class="case-banner-item"><span class="case-banner-label">LAST VERIFIED UPDATE</span><strong id="case-last-update">pending</strong></span>
+              <span class="case-banner-item case-banner-public"><span class="case-banner-label">PUBLIC LINE</span>The public: report sightings only</span>
+              <button class="text-link case-banner-link" data-action="open-safety">Rules <span>↗</span></button>
+            </div>
+          </section>
+
+          <section class="stat-strip" aria-label="Search status">
+            <div class="stat"><span class="stat-label">VERIFIED SIGHTINGS</span><strong id="stat-sightings">–</strong><small>reviewed by the team</small></div>
+            <div class="stat"><span class="stat-label">CHECKED-IN TEAMS</span><strong id="stat-teams">–</strong><small>sharing location now</small></div>
+            <div class="stat"><span class="stat-label">OPEN TASKS</span><strong id="stat-tasks">–</strong><small>across search zones</small></div>
+            <div class="stat stat-callout"><span class="stat-label">IF YOU SEE SOMETHING</span><strong>Report it to the team</strong><small>do not approach — 911 only if someone is in danger</small></div>
+          </section>
+
+          <section class="workspace-section" id="map-view">
+            <div class="section-heading">
+              <div><p class="eyebrow">LIVE OPERATIONS</p><h2>Search map</h2></div>
+            </div>
+
+            <div class="quick-actions" id="quick-actions" aria-label="Quick actions"></div>
+
+            <div class="operations-grid">
+              <div class="map-panel" data-panel="map">
+                <div class="map-toolbar">
+                  <span class="map-label"><i></i> <span id="map-mode-label">TEAM MAP</span></span>
+                  <span class="map-updated" id="map-updated">Updated —</span>
+                </div>
+                <div id="map" class="leaflet-map" role="application" aria-label="Search map"></div>
+                <div class="map-foot">
+                  <span><b class="mini-dot blue"></b> <span id="map-foot-sightings">verified sighting areas</span></span>
+                  <span id="map-foot-teams-wrap"><b class="mini-dot orange"></b> <span id="map-foot-teams">teams checked in</span></span>
+                  <button class="text-link" data-action="open-safety">Why locations are protected ↗</button>
+                </div>
+              </div>
+
+              <aside class="side-panel" aria-label="Search activity">
+                <div class="panel-block">
+                  <div class="panel-title"><h3>Recent updates</h3><button class="icon-button" id="btn-refresh" aria-label="Refresh updates" title="Refresh">↻</button></div>
+                  <div class="timeline" id="timeline"></div>
+                  <button class="button button-full button-secondary" data-view-jump="sightings">Open sightings</button>
+                </div>
+                <div class="panel-block support-card" id="support-card" hidden><div class="support-icon">✦</div><div><h3>Contact the admin</h3><p>Bug reports, feature requests, or anything the search team should know — visible to investigators and the admin only.</p><button class="text-link" data-action="contact-admin">Open investigators chat <span>↗</span></button></div></div>
+              </aside>
+            </div>
+          </section>
+
+          </div>
+
+          <div class="view" data-view="sightings" hidden>
+              <div class="list-panel my-reports-panel" id="my-reports-panel" hidden>
+                <div class="list-panel-head">
+                  <div><p class="eyebrow">YOUR REPORTS</p><h3>Reports you filed</h3></div>
+                </div>
+                <div id="my-reports-list" class="sighting-list"></div>
+              </div>
+              <div class="sightings-grid">
+                <div class="list-panel">
+                  <div class="list-panel-head">
+                    <div><p class="eyebrow">VERIFIED FEED</p><h3>Reviewed sightings</h3></div>
+                    <button class="button button-primary" data-action="report-sighting">Report sighting</button>
+                  </div>
+                  <div id="sighting-list" class="sighting-list"></div>
+                </div>
+                <div class="list-panel" id="review-panel" hidden>
+                  <div class="list-panel-head">
+                    <div><p class="eyebrow">REVIEW QUEUE</p><h3>Reports awaiting review <span class="pill pill-amber" id="pending-count">0</span></h3></div>
+                  </div>
+                  <div id="review-list" class="review-list"></div>
+                </div>
+              </div>
+            </div>
+
+          <div class="view" data-view="tasks" hidden>
+              <div class="team-grid">
+                <div class="list-panel">
+                  <div class="list-panel-head">
+                    <div><p class="eyebrow">TASK BOARD</p><h3>Search tasks</h3></div>
+                    <button class="button button-primary" id="btn-new-task" hidden>New task</button>
+                  </div>
+                  <div id="task-list" class="task-list"></div>
+                </div>
+                <div class="list-panel">
+                  <div class="list-panel-head">
+                    <div><p class="eyebrow">RESPONDERS</p><h3>Checked-in teams</h3></div>
+                    <span class="pill pill-green" id="team-count">0 active</span>
+                  </div>
+                  <div id="responder-list" class="responder-list"></div>
+                  <p class="panel-note">Live positions are visible to investigators and admin only. Check-ins expire automatically.</p>
+                </div>
+              </div>
+            </div>
+
+          <div class="view" data-view="admin" hidden>
+              <div class="team-grid">
+                <div class="list-panel" id="sessions-panel" hidden>
+                  <div class="list-panel-head">
+                    <div><p class="eyebrow">ADMIN</p><h3>Active sessions</h3></div>
+                  </div>
+                  <div id="session-list" class="session-list"></div>
+                  <div class="admin-links">
+                    <button class="button button-secondary button-small" data-action="open-security">Security &amp; passphrase controls ↗</button>
+                    <button class="button button-secondary button-small" data-action="open-audit">Case log ↗</button>
+                    <button class="button button-secondary button-small" data-action="export-casefile">Export case file (JSON) ↓</button>
+                    <button class="button button-secondary button-small" data-action="print-casefile">Print / PDF case file ↗</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          <div class="view" data-view="access" hidden>
+              <div class="team-grid">
+                <div class="list-panel" id="access-panel" hidden>
+                  <div class="list-panel-head">
+                    <div><p class="eyebrow">INVESTIGATORS</p><h3>Access &amp; accounts</h3></div>
+                  </div>
+                  <div id="access-panel-body"></div>
+                </div>
+              </div>
+            </div>
+
+          <div class="view" data-view="photos" hidden>
+              <div class="team-grid">
+                <div class="list-panel" id="photos-panel" hidden>
+                  <div class="list-panel-head">
+                    <div><p class="eyebrow">CASE PHOTOS</p><h3>Photos &amp; images</h3></div>
+                  </div>
+                  <div id="photos-panel-body"></div>
+                </div>
+              </div>
+            </div>
+
+          <div class="view" data-view="chat" hidden>
+              <div class="comms-grid">
+                <div class="comms-panel">
+                  <div class="list-panel-head">
+                    <div><p class="eyebrow">CHAT</p><h3>Main chat</h3></div>
+                    <span class="pill pill-green" id="ops-channel-state">LIVE</span>
+                  </div>
+                  <div class="chan-tabs" id="chan-tabs" role="tablist">
+                    <button type="button" class="chan-tab active" data-channel="ops" role="tab" title="Everyone signed in — sightings, coordination, general chat">Main chat</button>
+                    <button type="button" class="chan-tab" data-channel="investigators" role="tab" hidden title="Investigators + admin only — the family never sees this tab">Investigators</button>
+                  </div>
+                  <div class="chat-window" id="chat-window"></div>
+                  <div id="chat-pending-media" class="chat-pending"></div>
+                  <form class="chat-form" id="chat-form">
+                    <label class="sr-only" for="chat-input">Message the team</label>
+                    <input id="chat-input" maxlength="1000" placeholder="Message the team…" />
+                    <button type="button" class="button button-secondary" id="chat-attach" title="Attach a photo" hidden>📎</button>
+                    <button class="button button-primary" type="submit" id="chat-send">Send</button>
+                  </form>
+                  <input type="file" id="chat-file" accept="image/jpeg,image/png,image/webp" hidden />
+                </div>
+                <div class="comms-panel">
+                  <div class="list-panel-head">
+                    <div><p class="eyebrow">ANNOUNCEMENTS</p><h3>Team notices</h3></div>
+                    <span class="pill pill-blue" id="announce-state">ALL</span>
+                  </div>
+                  <div class="chat-window" id="announce-window"></div>
+                  <form class="chat-form" id="announce-form" hidden>
+                    <label class="sr-only" for="announce-input">Post a team announcement</label>
+                    <input id="announce-input" maxlength="1000" placeholder="Post to the whole team…" />
+                    <button class="button button-primary" type="submit">Post</button>
+                  </form>
+                </div>
+              </div>
+            </div>
+
+          <section class="bottom-grid">
+            <div class="guidance-card"><p class="eyebrow">OPERATING RULES</p><h2>Protect the signal.</h2><p>Only share facts you directly observed. Never post exact responder locations, private addresses, or identifying details about uninvolved people in any channel.</p><div class="guidance-links"><button class="button button-secondary" data-action="open-safety">Read safety rules</button><button class="text-link" data-action="open-reporting">Reporting checklist <span>↗</span></button></div></div>
+            <div class="guidance-card"><p class="eyebrow">PRIVACY MODEL</p><h2>The public reports. The team sees.</h2><p>Public visitors can only submit reports — they see no map, no sightings, no team data. Family sees verified sightings and team channels; investigators additionally see the review queue and live responder positions.</p><div class="guidance-links"><button class="button button-secondary" data-action="signout">Sign out</button></div></div>
+          </section>
+        </div>
+      </main>
+
+      <footer class="footer"><span>{{CASE_BRAND}}</span><span>{{FOOTER_NOTE}} · <button class="footer-link" data-action="open-safety">Safety &amp; privacy</button></span></footer>
+    </div>
+
+    <div class="modal-backdrop" id="modal-backdrop" hidden>
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <button class="modal-close" aria-label="Close" data-action="close-modal">×</button>
+        <div id="modal-content"></div>
+      </section>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <div class="lightbox hidden" id="photo-lightbox" data-action="close-lightbox" role="dialog" aria-label="Enlarged photo of {{PERSON_ALT}}">
+      <button class="lightbox-close" aria-label="Close">×</button>
+      <img src="{{PHOTO_LIGHTBOX}}" alt="Enlarged photo of {{PERSON_ALT}}" />
+      <span class="lightbox-hint">Tap anywhere to close</span>
+    </div>
+    <script src="/vendor/leaflet/leaflet.js" defer></script>
+    <script src="/vendor/qrcode.min.js" defer></script>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
