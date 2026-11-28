@@ -1060,11 +1060,16 @@ function renderAccessPanel() {
       </span>
     </div>`;
 
-  const codeRows = codes.map((c) => `
+  const codeRows = codes.map((c) => {
+    const expired = !c.usedAt && c.expiresAt && c.expiresAt < Date.now();
+    const status = c.usedAt ? 'USED' : expired ? 'EXPIRED' : 'ACTIVE';
+    const pill = c.usedAt ? 'pill-neutral' : expired ? 'pill-amber' : 'pill-green';
+    return `
     <div class="session-row">
-      <div><strong>${esc(c.id.slice(0, 8))}</strong><small>created by ${esc(c.createdByTag || 'admin')} · expires ${esc(fmtTime(c.expiresAt))}${c.usedBy ? ` · used by ${esc(c.usedBy.slice(0, 8))}` : ' · unused'}</small></div>
-      <span class="pill ${c.usedAt ? 'pill-neutral' : 'pill-green'}">${c.usedAt ? 'USED' : 'ACTIVE'}</span>
-    </div>`).join('');
+      <div><strong>${esc(c.id.slice(0, 8))}</strong><small>created by ${esc(c.createdByTag || 'admin')} · expires ${esc(fmtTime(c.expiresAt))}${c.usedBy ? ` · used by ${esc(c.usedBy.slice(0, 8))}` : expired ? ' · expired unused' : ' · unused'}</small></div>
+      <span class="pill ${pill}">${status}</span>
+    </div>`;
+  }).join('');
 
   body.innerHTML = `
     <h4 class="acct-subhead">Your passkeys</h4>
