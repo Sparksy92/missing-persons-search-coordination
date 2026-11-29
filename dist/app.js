@@ -1076,6 +1076,7 @@ function boardPassFilter(s, f) {
   if (flt === 'match') return s.match_state === 'match';
   if (flt === 'other') return s.match_state === 'other';
   if (flt === 'pending') return s.status === 'pending' || s.status === 'escalated';
+  if (flt === 'followup') return !!s.follow_up;
   return true;
 }
 
@@ -1092,7 +1093,7 @@ function renderBoardTimeline(feed) {
   const el = $('#board-timeline');
   if (!wrap || !el) return;
   const items = feed
-    .map((s) => ({ s, t: boardItemFor(s.id)?.eventAt || s.reviewed_at || s.created_at || 0 }))
+    .map((s) => ({ s, t: s.occurred_at || s.reviewed_at || s.created_at || 0 }))
     .filter((x) => x.t)
     .sort((a, b) => a.t - b.t);
   wrap.hidden = items.length < 2;
@@ -1114,7 +1115,7 @@ function boardCardHtml(s, distToNext) {
   const [slabel, sclass] = STATUS_PILL[s.status] || [s.status, 'pill-neutral'];
   const [mlabel, mclass] = MATCH_TAG[s.match_state] || [];
   const item = boardItemFor(s.id);
-  const ev = item?.eventAt ? fmtTime(item.eventAt) : '';
+  const ev = s.occurred_at ? fmtTime(s.occurred_at) : '';
   const thumb = (s.media || []).find((m) => (m.mime || '').startsWith('image/'));
   return `
     <article class="board-card st-${esc(s.status)}${s.match_state === 'other' ? ' mc-other' : ''}" draggable="${isInvestigator() ? 'true' : 'false'}" data-sid="${esc(s.id)}" data-action="board-detail">
@@ -1123,6 +1124,7 @@ function boardCardHtml(s, distToNext) {
       <small class="board-card-when">${esc(s.when_text || fmtTime(s.reviewed_at || s.created_at))}</small>
       <small class="board-card-area">${esc(s.area_text || s.zone || 'area unknown')}${s.direction ? ' · ' + esc(s.direction) : ''}</small>
       <div class="board-card-meta">
+        ${s.follow_up ? '<span class="pill pill-amber">FOLLOW UP</span>' : ''}
         ${mlabel ? `<span class="pill ${mclass}">${mlabel}</span>` : ''}
         ${s.confidence ? `<span class="pill pill-neutral">${esc(s.confidence)}</span>` : ''}
         ${ev ? `<span class="board-event">🕒 ${esc(ev)}</span>` : ''}
@@ -1155,7 +1157,7 @@ function renderBoard() {
   if (toolbar) toolbar.hidden = !canEdit;
   if (pill) pill.textContent = canEdit ? 'investigator board — drag to arrange' : 'verified timeline — read-only';
   if (hint) hint.textContent = canEdit
-    ? 'Drag cards between lanes and reorder them. Click a card for full details. Set 🕒 event times to enable distance/speed analysis between neighbors.'
+    ? 'Drag cards between lanes and reorder them. Click a card for full details — set identity, follow-up flags, and the approximate event time that drives the timeline.'
     : 'Verified reports in time order. Full investigation detail is shared with the search team only.';
 
   // ---- analysis strip ----
@@ -1186,7 +1188,7 @@ function renderBoard() {
   if (filters) {
     filters.hidden = !canEdit;
     if (canEdit) {
-      const defs = [['', 'All'], ['match', 'Confirmed him'], ['other', 'Different person'], ['pending', 'Awaiting review']];
+      const defs = [['', 'All'], ['match', 'Confirmed him'], ['other', 'Different person'], ['pending', 'Awaiting review'], ['followup', 'Needs follow-up']];
       filters.innerHTML = defs.map(([v, l]) => {
         const n = v ? visible.filter((s) => boardPassFilter(s, v)).length : visible.length;
         return `<button type="button" class="board-filter${(state.boardFilter || '') === v ? ' active' : ''}" data-action="board-filter" data-f="${v}">${l} · ${n}</button>`;
@@ -1242,9 +1244,8 @@ function renderBoard() {
         ? haversineM(s.lat, s.lng, nxt.lat, nxt.lng) : null;
       // speed/mode hint when both neighbors carry event times
       let mode = '';
-      const it1 = boardItemFor(s.id), it2 = nxt && boardItemFor(nxt.id);
-      if (d != null && it1?.eventAt && it2?.eventAt && it2.eventAt > it1.eventAt) {
-        const kmh = (d / 1000) / ((it2.eventAt - it1.eventAt) / 3600000);
+      if (d != null && s.occurred_at && nxt.s.occurred_at && nxt.s.occurred_at > s.occurred_at) {
+        const kmh = (d / 1000) / ((nxt.s.occurred_at - s.occurred_at) / 3600000);
         if (kmh > 1) mode = kmh > 25 ? ' · 🚗?' : kmh > 8 ? ' · bike?' : ' · on foot?';
       }
       return boardCardHtml(s, null).replace('</article>', '') +
@@ -1253,8 +1254,8 @@ function renderBoard() {
     // lane rollup: report count, total path distance, event-time span
     let totalM = 0, tMin = null, tMax = null;
     for (let i = 0; i < chain.length; i++) {
-      const s = chain[i].s, it = boardItemFor(s.id);
-      if (it?.eventAt) { tMin = tMin == null ? it.eventAt : Math.min(tMin, it.eventAt); tMax = tMax == null ? it.eventAt : Math.max(tMax, it.eventAt); }
+      const s = chain[i].s;
+      if (s.occurred_at) { tMin = tMin == null ? s.occurred_at : Math.min(tMin, s.occurred_at); tMax = tMax == null ? s.occurred_at : Math.max(tMax, s.occurred_at); }
       const nxt = chain[i + 1]?.s;
       if (nxt && s.lat != null && s.lng != null && nxt.lat != null && nxt.lng != null) totalM += haversineM(s.lat, s.lng, nxt.lat, nxt.lng);
     }
@@ -1351,7 +1352,7 @@ function boardCardModal(s) {
   const canEdit = isInvestigator();
   const item = boardItemFor(s.id);
   const [slabel, sclass] = STATUS_PILL[s.status] || [s.status, 'pill-neutral'];
-  const evLocal = item?.eventAt ? new Date(item.eventAt - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+  const evLocal = s.occurred_at ? new Date(s.occurred_at - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   return `
     <p class="eyebrow">BOARD · ${esc(slabel.toUpperCase())}</p>
     <h2 id="modal-title">${esc(s.public_title || 'Sighting report')}</h2>
@@ -1391,6 +1392,7 @@ function boardCardModal(s) {
         ${s.hidden
           ? `<button class="button button-secondary button-small" data-action="board-unhide" data-sid="${esc(s.id)}">Restore to board</button>`
           : `<button class="button button-danger button-small" data-action="board-hide" data-sid="${esc(s.id)}">Hide from board</button>`}
+        <button type="button" class="button button-small ${s.follow_up ? 'button-primary' : 'button-secondary'}" data-action="sighting-followup" data-sid="${esc(s.id)}" data-on="${s.follow_up ? 0 : 1}">${s.follow_up ? '✓ Following up' : '+ Needs follow-up'}</button>
       </span>
       <span>
         <button class="button button-secondary" data-action="close-modal">Close</button>
@@ -2351,6 +2353,7 @@ function reviewModal(sighting) {
           <option value="match" ${sighting.match_state === 'match' ? 'selected' : ''}>Confirmed — the missing person</option>
           <option value="other" ${sighting.match_state === 'other' ? 'selected' : ''}>Different person — lookalike / someone else</option>
         </select><small>"Different person" keeps the report on the board but off the public feed.</small></label>
+        <label>Approximate date &amp; time it happened<input type="datetime-local" name="occurredAt" value="${sighting.occurred_at ? new Date(sighting.occurred_at - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''}" /><small>Drives timeline ordering — worth setting even when "when" is vague.</small></label>
       </div>
       <label>Zone label<input name="zone" maxlength="40" value="${esc(sighting.zone || '')}" placeholder="e.g. Zone B" /></label>
       <div class="pin-picker">
@@ -2407,7 +2410,8 @@ async function submitReview(action) {
     whenText: fd.get('whenText'),
     areaText: fd.get('areaText'),
     direction: fd.get('direction'),
-    matchState: fd.get('matchState') || 'unknown'
+    matchState: fd.get('matchState') || 'unknown',
+    occurredAt: fd.get('occurredAt') ? new Date(fd.get('occurredAt')).getTime() : null
   };
   try {
     await api(`/api/ops/sightings/${state.reviewTarget}/review`, { method: 'POST', body });
@@ -2820,6 +2824,14 @@ document.addEventListener('click', (event) => {
       if (!sid) break;
       api('/api/ops/board/item', { method: 'POST', body: { sightingId: sid, unhide: true } })
         .then(() => { showToast('Restored to board'); closeModal(); refetchOps(); })
+        .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
+    case 'sighting-followup': {
+      const sid = el.dataset.sid || state.boardModalSid;
+      if (!sid) break;
+      api('/api/ops/sightings/followup', { method: 'POST', body: { id: sid, on: el.dataset.on === '1' } })
+        .then(() => { showToast(el.dataset.on === '1' ? 'Flagged for follow-up' : 'Follow-up cleared'); refetchOps(); })
         .catch((e) => showToast(e.message || 'failed'));
       break;
     }
