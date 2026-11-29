@@ -971,8 +971,8 @@ async function handleMessage(req, res, sess) {
   if (!canSeeChannel(sess.tier, channel)) {
     return sendError(res, 403, 'your tier cannot post to that channel');
   }
-  if (channel === 'announce' && sess.tier !== 'admin') {
-    return sendError(res, 403, 'only admin can post announcements');
+  if (channel === 'announce' && !isInvestigator(sess.tier)) {
+    return sendError(res, 403, 'only investigators can post announcements');
   }
   const text = str(body.body ?? body.text, 1000);
   if (!text && !(Array.isArray(body.mediaIds) && body.mediaIds.length)) {

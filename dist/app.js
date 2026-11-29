@@ -140,6 +140,7 @@ function showView(name) {
   window.scrollTo({ top: 0 });
   renderViewBadges();
   if (name === 'overview' && state.map) setTimeout(() => state.map.invalidateSize(), 150);
+  if (name === 'map' && state.investMap) setTimeout(() => state.investMap.invalidateSize(), 150);
 }
 
 function navigate(view) {
@@ -551,7 +552,7 @@ function renderAuthChip() {
     $('#user-avatar').textContent = state.user.tag.slice(0, 2).toUpperCase();
     $('#btn-new-task').hidden = !isInvestigator();
     $('#review-panel').hidden = !isInvestigator();
-    $('#announce-form').hidden = !isAdmin();
+    $('#announce-form').hidden = !isInvestigator();
     renderChanTabs();
     renderNavTabs();
     renderQuickActions();
@@ -861,6 +862,7 @@ function applyOps(ops) {
   renderMyReports();
   renderReviewQueue();
   renderBoard();
+  renderInvestMap();
   renderTasks();
   renderResponders();
   renderSessions();
@@ -948,6 +950,9 @@ const SIGHTING_FILTERS = [['', 'All'], ['match', 'Confirmed match'], ['other', '
 function renderSightingFilters() {
   const el = $('#sightings-filters');
   if (!el) return;
+  // family/public sees a clean chronological list — filters, sort, and
+  // distance/time analysis are investigator tooling
+  if (!isInvestigator()) { el.hidden = true; el.innerHTML = ''; return; }
   const laneSet = state.sightingsLane
     ? new Set(boardItems().filter((i) => i.laneId === state.sightingsLane).map((i) => i.sightingId))
     : null;
@@ -1023,8 +1028,8 @@ function renderSightings() {
           <span>${esc(fmtTime(t))}${s.occurred_at ? ' · event time' : ''}</span>
         </div>
       </div>`;
-    // connector to previous node: distance + elapsed time
-    if (prev) {
+    // connector to previous node: distance + elapsed time (investigator+ only)
+    if (prev && isInvestigator()) {
       const pt = prev.occurred_at || prev.reviewed_at || prev.created_at || 0;
       const d = (prev.lat != null && prev.lng != null && s.lat != null && s.lng != null)
         ? haversineM(prev.lat, prev.lng, s.lat, s.lng) : null;
@@ -2101,6 +2106,68 @@ function initReportPinMap(mapId, latId, lngId, statusId) {
   setTimeout(() => map.invalidateSize(), 60);
 }
 
+// ---------- investigation map (investigator+) ----------
+// Pins show EVERY non-hidden report at precise coords — the overview map
+// only plots the public confirmed feed. Color encodes status + identity.
+
+const INVEST_PIN = {
+  match: '#2e9e5b', other: '#64748b',
+  pending: '#e8a13c', escalated: '#e8a13c',
+  verified: '#3d82e6', rejected: '#9aa3ad', accidental: '#9aa3ad'
+};
+function investPinColor(s) {
+  if (s.match_state === 'match') return INVEST_PIN.match;
+  if (s.match_state === 'other') return INVEST_PIN.other;
+  return INVEST_PIN[s.status] || '#9aa3ad';
+}
+
+function initInvestMap() {
+  const el = $('#invest-map');
+  if (!el || state.investMap || typeof L === 'undefined') return;
+  state.investMap = L.map(el, { zoomControl: true, attributionControl: true });
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(state.investMap);
+  state.investLayer = L.layerGroup().addTo(state.investMap);
+  const c = state.public?.mapCenter;
+  state.investMap.setView(c && c.lat != null ? [c.lat, c.lng] : [44.2312, -76.486], c?.zoom || 12);
+  setTimeout(() => state.investMap.invalidateSize(), 60);
+}
+
+function renderInvestMap() {
+  if (!isInvestigator()) return;
+  initInvestMap();
+  if (!state.investMap || !state.investLayer) return;
+  state.investLayer.clearLayers();
+  const bounds = [];
+  for (const s of boardSightings()) {
+    if (s.hidden || s.lat == null || s.lng == null) continue;
+    const col = investPinColor(s);
+    if (s.radius_m > 0) {
+      L.circle([s.lat, s.lng], {
+        radius: s.radius_m, color: col, weight: 1.5,
+        dashArray: '4 4', fillColor: col, fillOpacity: 0.07
+      }).addTo(state.investLayer);
+    }
+    L.circleMarker([s.lat, s.lng], {
+      radius: 9, color: '#ffffff', weight: 2.5,
+      fillColor: col, fillOpacity: 0.95
+    }).addTo(state.investLayer)
+      .bindTooltip(`<b>${esc(s.public_title || s.area_text || 'Report')}</b><br>${esc(s.when_text || '')}`, { sticky: true })
+      .on('click', () => {
+        state.boardModalSid = s.id;
+        openModal(boardCardModal(s));
+      });
+    bounds.push([s.lat, s.lng]);
+  }
+  state._investBounds = bounds;
+  if (bounds.length && !state._investFitDone) {
+    state._investFitDone = true;
+    state.investMap.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
+  }
+}
+
 // ---------- map ----------
 
 function initMap() {
@@ -2875,6 +2942,12 @@ document.addEventListener('click', (event) => {
       api('/api/ops/sightings/followup', { method: 'POST', body: { id: sid, on: el.dataset.on === '1' } })
         .then(() => { showToast(el.dataset.on === '1' ? 'Flagged for follow-up' : 'Follow-up cleared'); refetchOps(); })
         .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
+    case 'invest-map-fit': {
+      if (state.investMap && state._investBounds?.length) {
+        state.investMap.fitBounds(state._investBounds, { padding: [50, 50], maxZoom: 14 });
+      }
       break;
     }
     case 'sighting-sort': {

@@ -581,3 +581,10 @@ html, body { overflow-x: clip; }
   .flow-node { padding-left: 20px; }
   .flow-day { margin-left: 20px; }
 }
+
+/* investigation map */
+.invest-map { height: 560px; border-radius: 12px; border: 1px solid var(--line); z-index: 1; }
+.invest-map-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.invest-map-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.lg-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+@media (max-width: 700px) { .invest-map { height: 380px; } }

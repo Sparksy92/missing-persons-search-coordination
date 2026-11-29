@@ -161,6 +161,7 @@
             <button type="button" class="view-tab active" data-view="overview">Overview</button>
             <button type="button" class="view-tab" data-view="sightings">Sightings</button>
             <button type="button" class="view-tab" data-view="board" data-min-tier="investigator" hidden>Board</button>
+            <button type="button" class="view-tab" data-view="map" data-min-tier="investigator" hidden>Map</button>
 <button type="button" class="view-tab" data-view="tasks" data-min-tier="investigator" hidden>Tasks</button>
             <button type="button" class="view-tab" data-view="chat">Chat</button>
             <button type="button" class="view-tab" data-view="photos" data-min-tier="investigator" hidden>Photos</button>
@@ -289,6 +290,24 @@
                 <div id="board-hidden-wrap" class="board-hidden-wrap" hidden>
                   <p class="eyebrow">HIDDEN REPORTS — off the board</p>
                   <div id="board-hidden"></div>
+                </div>
+              </div>
+            </div>
+
+          <div class="view" data-view="map" hidden>
+              <div class="list-panel board-panel">
+                <div class="list-panel-head">
+                  <div><p class="eyebrow">INVESTIGATION MAP</p><h3>Sighting map</h3></div>
+                  <button type="button" class="button button-secondary button-small" data-action="invest-map-fit">Fit all</button>
+                </div>
+                <p class="panel-note">Every report plotted at its precise location. Pin color = review status and identity — click a pin for full details.</p>
+                <div id="invest-map" class="leaflet-map invest-map" role="application" aria-label="Investigation sighting map"></div>
+                <div class="invest-map-legend">
+                  <span><i class="lg-dot" style="background:#2e9e5b"></i>confirmed match</span>
+                  <span><i class="lg-dot" style="background:#64748b"></i>different person</span>
+                  <span><i class="lg-dot" style="background:#e8a13c"></i>awaiting review</span>
+                  <span><i class="lg-dot" style="background:#3d82e6"></i>verified · unclear</span>
+                  <span><i class="lg-dot" style="background:#9aa3ad"></i>rejected</span>
                 </div>
               </div>
             </div>
