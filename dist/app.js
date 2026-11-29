@@ -1105,8 +1105,9 @@ function renderReviewQueue() {
 }
 
 // ---------- investigation board ----------
-// Investigator+ : custom lanes, all sightings (every status), drag & drop,
-// event times, distance/mode analysis. Family : read-only verified timeline.
+// Investigator+ only: custom lanes, all sightings (every status), drag & drop,
+// event times, distance/mode analysis. The chronological story lives in the
+// Sightings tab flowchart — this board is the spatial arrangement layer.
 
 function boardSightings() {
   if (isInvestigator() && state.ops?.board) return state.ops.board.sightings || [];
@@ -1201,74 +1202,46 @@ function boardLaneChain(laneId, sightings) {
 
 function renderBoard() {
   const canvas = $('#board-canvas');
-  if (!canvas) return;
-  const canEdit = isInvestigator();
+  if (!canvas || !isInvestigator()) return;
   const sightings = boardSightings();
   const visible = sightings.filter((s) => !s.hidden);
   const pill = $('#board-mode-pill');
   const hint = $('#board-hint');
   const toolbar = $('#board-toolbar');
-  if (toolbar) toolbar.hidden = !canEdit;
-  if (pill) pill.textContent = canEdit ? 'investigator board — drag to arrange' : 'verified timeline — read-only';
-  if (hint) hint.textContent = canEdit
-    ? 'Drag cards between lanes and reorder them. Click a card for full details — set identity, follow-up flags, and the approximate event time that drives the timeline.'
-    : 'Verified reports in time order. Full investigation detail is shared with the search team only.';
+  if (toolbar) toolbar.hidden = false;
+  if (pill) pill.textContent = 'investigator board';
+  if (hint) hint.textContent = 'Drag cards between lanes and reorder them. Click a card for full details — set identity, follow-up flags, and the approximate event time that drives the Sightings flowchart.';
 
   // ---- analysis strip ----
   const analysis = $('#board-analysis');
   if (analysis) {
-    const chips = [];
-    if (canEdit) {
-      const byStatus = {};
-      for (const s of visible) byStatus[s.status] = (byStatus[s.status] || 0) + 1;
-      chips.push(`<span class="board-chip">${visible.length} reports</span>`);
-      for (const [st, n] of Object.entries(byStatus)) chips.push(`<span class="board-chip">${n} ${esc(st)}</span>`);
-      // frequent areas
-      const areas = {};
-      for (const s of visible) {
-        const a = s.area_text || s.zone || s.public_title || 'unknown';
-        areas[a] = (areas[a] || 0) + 1;
-      }
-      const top = Object.entries(areas).sort((a, b) => b[1] - a[1]).slice(0, 3);
-      for (const [a, n] of top) if (n > 1) chips.push(`<span class="board-chip board-chip-hot">${n}× ${esc(a.slice(0, 40))}</span>`);
-    } else {
-      chips.push(`<span class="board-chip">${sightings.length} verified reports</span>`);
+    const chips = [`<span class="board-chip">${visible.length} reports</span>`];
+    const byStatus = {};
+    for (const s of visible) byStatus[s.status] = (byStatus[s.status] || 0) + 1;
+    for (const [st, n] of Object.entries(byStatus)) chips.push(`<span class="board-chip">${n} ${esc(st)}</span>`);
+    // frequent areas
+    const areas = {};
+    for (const s of visible) {
+      const a = s.area_text || s.zone || s.public_title || 'unknown';
+      areas[a] = (areas[a] || 0) + 1;
     }
+    const top = Object.entries(areas).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    for (const [a, n] of top) if (n > 1) chips.push(`<span class="board-chip board-chip-hot">${n}× ${esc(a.slice(0, 40))}</span>`);
     analysis.innerHTML = chips.join('');
   }
 
   // ---- filter chips (investigator+) ----
   const filters = $('#board-filters');
   if (filters) {
-    filters.hidden = !canEdit;
-    if (canEdit) {
-      const defs = [['', 'All'], ['match', 'Confirmed match'], ['other', 'Different person'], ['pending', 'Awaiting review'], ['followup', 'Needs follow-up']];
-      filters.innerHTML = defs.map(([v, l]) => {
-        const n = v ? visible.filter((s) => boardPassFilter(s, v)).length : visible.length;
-        return `<button type="button" class="board-filter${(state.boardFilter || '') === v ? ' active' : ''}" data-action="board-filter" data-f="${v}">${l} · ${n}</button>`;
-      }).join('');
-    }
+    filters.hidden = false;
+    const defs = [['', 'All'], ['match', 'Confirmed match'], ['other', 'Different person'], ['pending', 'Awaiting review'], ['followup', 'Needs follow-up']];
+    filters.innerHTML = defs.map(([v, l]) => {
+      const n = v ? visible.filter((s) => boardPassFilter(s, v)).length : visible.length;
+      return `<button type="button" class="board-filter${(state.boardFilter || '') === v ? ' active' : ''}" data-action="board-filter" data-f="${v}">${l} · ${n}</button>`;
+    }).join('');
   }
 
   canvas.innerHTML = '';
-
-  if (!canEdit) {
-    const pw = $('#board-pool-wrap');
-    if (pw) pw.hidden = true;
-    // family read-only timeline: verified feed, oldest → newest
-    const feed = [...sightings].sort((a, b) => (a.reviewed_at || a.created_at || 0) - (b.reviewed_at || b.created_at || 0));
-    const lane = document.createElement('section');
-    lane.className = 'board-lane';
-    lane.innerHTML = `<header class="board-lane-head"><span class="board-lane-name">Verified timeline</span><span class="pill pill-neutral">${feed.length}</span></header>
-      <div class="board-cards">${feed.map((s, i) => {
-        const nxt = feed[i + 1];
-        const d = (nxt && s.lat != null && s.lng != null && nxt.lat != null && nxt.lng != null)
-          ? haversineM(s.lat, s.lng, nxt.lat, nxt.lng) : null;
-        return boardCardHtml(s, d);
-      }).join('')}</div>`;
-    canvas.appendChild(lane);
-    return;
-  }
 
   // ---- investigator board: lanes + pool + hidden ----
   const lanes = boardLanes();
