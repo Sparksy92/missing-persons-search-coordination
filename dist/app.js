@@ -943,27 +943,65 @@ function renderTimeline() {
   }
 }
 
+const SIGHTING_FILTERS = [['', 'All'], ['match', 'Confirmed match'], ['other', 'Different person'], ['pending', 'Awaiting review'], ['followup', 'Needs follow-up']];
+
+function renderSightingFilters() {
+  const el = $('#sightings-filters');
+  if (!el) return;
+  const feed = boardSightings().filter((x) => !x.hidden);
+  el.innerHTML = SIGHTING_FILTERS.map(([v, l]) => {
+    const n = v ? feed.filter((x) => boardPassFilter(x, v)).length : feed.length;
+    return `<button type="button" class="board-filter${(state.sightingsFilter || '') === v ? ' active' : ''}" data-action="sighting-filter" data-f="${v}">${l} · ${n}</button>`;
+  }).join('');
+}
+
+// vertical investigation flow — every report as a node on a dated rail,
+// oldest → newest. Click a node for the full detail modal.
 function renderSightings() {
   const list = $('#sighting-list');
   if (!list) return;
   list.innerHTML = '';
-  const sights = state.public?.sightings || [];
-  if (!sights.length) {
-    list.innerHTML = '<p class="panel-note">No verified sightings yet. Reviewed reports will appear here.</p>';
+  list.classList.add('sighting-flow');
+  renderSightingFilters();
+  const feed = boardSightings()
+    .filter((x) => !x.hidden && boardPassFilter(x, state.sightingsFilter))
+    .sort((a, b) => (a.occurred_at || a.reviewed_at || a.created_at || 0) - (b.occurred_at || b.reviewed_at || b.created_at || 0));
+  if (!feed.length) {
+    list.innerHTML = '<p class="panel-note">No sightings match this filter.</p>';
     return;
   }
-  for (const s of sights) {
+  const frag = document.createDocumentFragment();
+  let lastDay = '';
+  for (const s of feed) {
+    const t = s.occurred_at || s.reviewed_at || s.created_at || 0;
+    const day = t ? new Date(t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : 'Undated';
+    if (day !== lastDay) {
+      lastDay = day;
+      const d = document.createElement('div');
+      d.className = 'flow-day';
+      d.textContent = day;
+      frag.appendChild(d);
+    }
+    const [slabel, sclass] = STATUS_PILL[s.status] || [s.status, 'pill-neutral'];
+    const [mlabel, mclass] = MATCH_TAG[s.match_state] || [];
+    const thumb = (s.media || []).find((m) => (m.mime || '').startsWith('image/'));
     const el = document.createElement('article');
-    el.className = 'sighting-row';
+    el.className = `flow-node st-${esc(s.status)}${s.match_state === 'other' ? ' mc-other' : ''}`;
+    el.dataset.sid = s.id;
+    el.dataset.action = 'board-detail';
     el.innerHTML = `
-      <i></i>
-      <div>
-        <h4>${esc(s.public_title || 'Verified sighting')}</h4>
-        <p>${esc(s.public_note || '')}${s.zone ? ` · Zone: ${esc(s.zone)}` : ''}</p>
-      </div>
-      <time>${esc(s.when_text || fmtTime(s.reviewed_at || s.created_at))}</time>`;
-    list.appendChild(el);
+      <div class="flow-card">
+        <header><strong>${esc(s.public_title || s.area_text || 'Report')}</strong>
+          <span class="flow-pills"><span class="pill ${sclass}">${slabel}</span>${s.follow_up ? '<span class="pill pill-amber">FOLLOW UP</span>' : ''}${mlabel ? `<span class="pill ${mclass}">${mlabel}</span>` : ''}</span></header>
+        <p class="flow-sub">${esc(s.when_text || '—')}${s.area_text ? ' · ' + esc(s.area_text) : ''}${s.direction ? ' · ' + esc(s.direction) : ''}</p>
+        <div class="flow-meta">
+          ${thumb ? `<img class="flow-thumb" src="/api/ops/media/${esc(thumb.id)}" alt="" loading="lazy" />` : ''}
+          <span>${esc(fmtTime(t))}${s.occurred_at ? ' · event time' : ''}</span>
+        </div>
+      </div>`;
+    frag.appendChild(el);
   }
+  list.appendChild(frag);
 }
 
 const MY_SIGHTING_STATUS = {
@@ -1188,7 +1226,7 @@ function renderBoard() {
   if (filters) {
     filters.hidden = !canEdit;
     if (canEdit) {
-      const defs = [['', 'All'], ['match', 'Confirmed him'], ['other', 'Different person'], ['pending', 'Awaiting review'], ['followup', 'Needs follow-up']];
+      const defs = [['', 'All'], ['match', 'Confirmed match'], ['other', 'Different person'], ['pending', 'Awaiting review'], ['followup', 'Needs follow-up']];
       filters.innerHTML = defs.map(([v, l]) => {
         const n = v ? visible.filter((s) => boardPassFilter(s, v)).length : visible.length;
         return `<button type="button" class="board-filter${(state.boardFilter || '') === v ? ' active' : ''}" data-action="board-filter" data-f="${v}">${l} · ${n}</button>`;
@@ -1348,6 +1386,23 @@ async function boardDropItem(sid, laneId, beforeSid) {
   } catch (e) { showToast(e.message || 'board update failed'); }
 }
 
+// touch-friendly reorder: swap sort order with the neighbor in the lane
+async function boardNudge(sid, dir) {
+  const items = boardItems().filter((i) => i.laneId).sort((a, b) => (a.sort || 0) - (b.sort || 0));
+  const idx = items.findIndex((i) => i.sightingId === sid);
+  const j = idx + dir;
+  if (idx < 0 || j < 0 || j >= items.length) { showToast(dir < 0 ? 'Already first in lane' : 'Already last in lane'); return; }
+  const a = items[idx], b = items[j];
+  const sa = boardSightingById(a.sightingId), sb = boardSightingById(b.sightingId);
+  const ea = sa?.occurred_at ?? a.eventAt ?? null, eb = sb?.occurred_at ?? b.eventAt ?? null;
+  try {
+    await api('/api/ops/board/item', { method: 'POST', body: { sightingId: a.sightingId, laneId: a.laneId, sort: b.sort, eventAt: ea } });
+    await api('/api/ops/board/item', { method: 'POST', body: { sightingId: b.sightingId, laneId: b.laneId, sort: a.sort, eventAt: eb } });
+    showToast(dir < 0 ? 'Moved earlier' : 'Moved later');
+    refetchOps();
+  } catch (e) { showToast(e.message || 'move failed'); }
+}
+
 function boardCardModal(s) {
   const canEdit = isInvestigator();
   const item = boardItemFor(s.id);
@@ -1389,6 +1444,9 @@ function boardCardModal(s) {
       <span>
         ${s.status === 'pending' || s.status === 'escalated' ? `<button class="button button-secondary button-small" data-action="board-review" data-sid="${esc(s.id)}">Open in review queue</button>` : ''}
         ${item?.laneId ? `<button class="button button-secondary button-small" data-action="board-unplace" data-sid="${esc(s.id)}">Unplace</button>` : ''}
+        ${item?.laneId ? `
+        <button class="button button-secondary button-small" data-action="board-nudge" data-sid="${esc(s.id)}" data-dir="-1">← Earlier</button>
+        <button class="button button-secondary button-small" data-action="board-nudge" data-sid="${esc(s.id)}" data-dir="1">Later →</button>` : ''}
         ${s.hidden
           ? `<button class="button button-secondary button-small" data-action="board-unhide" data-sid="${esc(s.id)}">Restore to board</button>`
           : `<button class="button button-danger button-small" data-action="board-hide" data-sid="${esc(s.id)}">Hide from board</button>`}
@@ -2835,6 +2893,12 @@ document.addEventListener('click', (event) => {
         .catch((e) => showToast(e.message || 'failed'));
       break;
     }
+    case 'sighting-filter': {
+      state.sightingsFilter = el.dataset.f || '';
+      renderSightings();
+      break;
+    }
+    case 'board-nudge': boardNudge(el.dataset.sid || state.boardModalSid, Number(el.dataset.dir) || 1); break;
     case 'sighting-match': {
       const sid = el.dataset.sid || state.boardModalSid;
       const match = el.dataset.match;

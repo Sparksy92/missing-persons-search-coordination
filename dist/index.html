@@ -239,18 +239,19 @@
                 <div id="my-reports-list" class="sighting-list"></div>
               </div>
               <div class="sightings-grid">
-                <div class="list-panel">
-                  <div class="list-panel-head">
-                    <div><p class="eyebrow">VERIFIED FEED</p><h3>Reviewed sightings</h3></div>
-                    <button class="button button-primary" data-action="report-sighting">Report sighting</button>
-                  </div>
-                  <div id="sighting-list" class="sighting-list"></div>
-                </div>
                 <div class="list-panel" id="review-panel" hidden>
                   <div class="list-panel-head">
                     <div><p class="eyebrow">REVIEW QUEUE</p><h3>Reports awaiting review <span class="pill pill-amber" id="pending-count">0</span></h3></div>
                   </div>
                   <div id="review-list" class="review-list"></div>
+                </div>
+                <div class="list-panel">
+                  <div class="list-panel-head">
+                    <div><p class="eyebrow">REPORT TIMELINE</p><h3>Sightings in order</h3></div>
+                    <button class="button button-primary" data-action="report-sighting">Report sighting</button>
+                  </div>
+                  <div id="sightings-filters" class="board-filters" style="margin-bottom:12px"></div>
+                  <div id="sighting-list" class="sighting-list"></div>
                 </div>
               </div>
             </div>
