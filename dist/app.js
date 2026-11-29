@@ -972,6 +972,7 @@ function renderSightings() {
   }
   const frag = document.createDocumentFragment();
   let lastDay = '';
+  let prev = null;
   for (const s of feed) {
     const t = s.occurred_at || s.reviewed_at || s.created_at || 0;
     const day = t ? new Date(t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : 'Undated';
@@ -999,7 +1000,21 @@ function renderSightings() {
           <span>${esc(fmtTime(t))}${s.occurred_at ? ' · event time' : ''}</span>
         </div>
       </div>`;
+    // connector to previous node: distance + elapsed time
+    if (prev) {
+      const pt = prev.occurred_at || prev.reviewed_at || prev.created_at || 0;
+      const d = (prev.lat != null && prev.lng != null && s.lat != null && s.lng != null)
+        ? haversineM(prev.lat, prev.lng, s.lat, s.lng) : null;
+      const dt = t > pt ? fmtDur(t - pt) : '';
+      if (d != null || dt) {
+        const link = document.createElement('div');
+        link.className = 'flow-link';
+        link.innerHTML = `<span>→ ${d != null ? esc(fmtDist(d)) : ''}${d != null && dt ? ' · ' : ''}${esc(dt)}</span>`;
+        frag.appendChild(link);
+      }
+    }
     frag.appendChild(el);
+    prev = s;
   }
   list.appendChild(frag);
 }
@@ -1093,6 +1108,12 @@ function fmtDist(m) {
   if (m == null) return '';
   return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
 }
+function fmtDur(ms) {
+  const h = ms / 3600000;
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))}m`;
+  if (h < 48) return `${Math.round(h)}h`;
+  return `${(h / 24).toFixed(1)}d`;
+}
 const STATUS_PILL = {
   verified: ['Verified', 'pill-green'], pending: ['Pending', 'pill-amber'],
   escalated: ['Escalated', 'pill-amber'], rejected: ['Rejected', 'pill-neutral'],
@@ -1118,36 +1139,7 @@ function boardPassFilter(s, f) {
   return true;
 }
 
-function fmtDur(ms) {
-  const h = ms / 3600000;
-  if (h < 1) return `${Math.max(1, Math.round(h * 60))}m`;
-  if (h < 48) return `${Math.round(h)}h`;
-  return `${(h / 24).toFixed(1)}d`;
-}
 
-// chronological flow strip — cards left→right with distance/time connectors
-function renderBoardTimeline(feed) {
-  const wrap = $('#board-timeline-wrap');
-  const el = $('#board-timeline');
-  if (!wrap || !el) return;
-  const items = feed
-    .map((s) => ({ s, t: s.occurred_at || s.reviewed_at || s.created_at || 0 }))
-    .filter((x) => x.t)
-    .sort((a, b) => a.t - b.t);
-  wrap.hidden = items.length < 2;
-  if (items.length < 2) { el.innerHTML = ''; return; }
-  el.innerHTML = items.map(({ s, t }, i) => {
-    const nxt = items[i + 1];
-    let link = '';
-    if (nxt) {
-      const d = (s.lat != null && s.lng != null && nxt.s.lat != null && nxt.s.lng != null)
-        ? haversineM(s.lat, s.lng, nxt.s.lat, nxt.s.lng) : null;
-      const dt = nxt.t > t ? ` · ${esc(fmtDur(nxt.t - t))}` : '';
-      link = `<span class="board-tl-link">→${d != null ? ' ' + esc(fmtDist(d)) : ''}${dt}</span>`;
-    }
-    return boardCardHtml(s, null) + link;
-  }).join('');
-}
 
 function boardCardHtml(s, distToNext) {
   const [slabel, sclass] = STATUS_PILL[s.status] || [s.status, 'pill-neutral'];
@@ -1233,12 +1225,6 @@ function renderBoard() {
       }).join('');
     }
   }
-
-  // ---- timeline strip (both tiers; 'other' excluded unless filtered to) ----
-  const tlFeed = canEdit
-    ? visible.filter((s) => boardPassFilter(s) && (s.match_state !== 'other' || state.boardFilter === 'other'))
-    : sightings.filter(boardPassFilter);
-  renderBoardTimeline(tlFeed);
 
   canvas.innerHTML = '';
 

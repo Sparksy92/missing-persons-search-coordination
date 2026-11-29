@@ -160,7 +160,7 @@
           <nav class="view-nav" id="view-nav" aria-label="Dashboard sections">
             <button type="button" class="view-tab active" data-view="overview">Overview</button>
             <button type="button" class="view-tab" data-view="sightings">Sightings</button>
-            <button type="button" class="view-tab" data-view="board">Board</button>
+            <button type="button" class="view-tab" data-view="board" data-min-tier="investigator" hidden>Board</button>
 <button type="button" class="view-tab" data-view="tasks" data-min-tier="investigator" hidden>Tasks</button>
             <button type="button" class="view-tab" data-view="chat">Chat</button>
             <button type="button" class="view-tab" data-view="photos" data-min-tier="investigator" hidden>Photos</button>
@@ -274,10 +274,6 @@
                   </ol>
                 </details>
                 <div id="board-analysis" class="board-analysis"></div>
-                <div id="board-timeline-wrap" class="board-timeline-wrap" hidden>
-                  <p class="eyebrow">TIMELINE — chronological flow</p>
-                  <div id="board-timeline" class="board-timeline"></div>
-                </div>
                 <div id="board-filters" class="board-filters" hidden></div>
                 <div id="board-canvas" class="board-canvas"></div>
                 <div id="board-pool-wrap" class="board-pool-wrap" hidden>
