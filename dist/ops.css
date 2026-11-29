@@ -527,7 +527,7 @@ html, body { overflow-x: clip; }
 .board-card .board-link { display: inline-block; margin-top: 6px; }
 .board-card header strong { overflow-wrap: anywhere; min-width: 0; }
 
-/* board: identity/match, timeline strip, filters, card photos */
+/* board: identity/match, filters, card photos */
 .pill-match-other { background: #ececf1; color: #5b5b6b; border: 1px solid #c9c9d6; }
 .board-card.mc-other { border-left-color: #8a8a9e; background: #f7f7fa; }
 .board-card.mc-other strong { color: #55556a; }
