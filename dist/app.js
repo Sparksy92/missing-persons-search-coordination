@@ -948,41 +948,64 @@ const SIGHTING_FILTERS = [['', 'All'], ['match', 'Confirmed match'], ['other', '
 function renderSightingFilters() {
   const el = $('#sightings-filters');
   if (!el) return;
-  const feed = boardSightings().filter((x) => !x.hidden);
+  const laneSet = state.sightingsLane
+    ? new Set(boardItems().filter((i) => i.laneId === state.sightingsLane).map((i) => i.sightingId))
+    : null;
+  const feed = boardSightings().filter((x) => !x.hidden && (!laneSet || laneSet.has(x.id)));
+  const laneName = state.sightingsLane ? (boardLanes().find((l) => l.id === state.sightingsLane)?.name || 'lane') : null;
   el.innerHTML = SIGHTING_FILTERS.map(([v, l]) => {
     const n = v ? feed.filter((x) => boardPassFilter(x, v)).length : feed.length;
     return `<button type="button" class="board-filter${(state.sightingsFilter || '') === v ? ' active' : ''}" data-action="sighting-filter" data-f="${v}">${l} · ${n}</button>`;
-  }).join('');
+  }).join('')
+    + `<button type="button" class="board-filter" data-action="sighting-sort">⇅ ${state.sightingsSort === 'desc' ? 'newest first' : 'oldest first'}</button>`
+    + (laneName ? `<button type="button" class="board-filter active" data-action="sighting-lane-clear" title="Show all lanes">Lane: ${esc(laneName)} ×</button>` : '');
 }
 
-// vertical investigation flow — every report as a node on a dated rail,
-// oldest → newest. Click a node for the full detail modal.
+// vertical investigation flow — reports as nodes on a dated rail,
+// grouped by day (collapsible), sort direction toggle, distance/time
+// connectors between neighbors. Click a node for the full detail modal.
 function renderSightings() {
   const list = $('#sighting-list');
   if (!list) return;
   list.innerHTML = '';
   list.classList.add('sighting-flow');
   renderSightingFilters();
+  const laneSet = state.sightingsLane
+    ? new Set(boardItems().filter((i) => i.laneId === state.sightingsLane).map((i) => i.sightingId))
+    : null;
   const feed = boardSightings()
-    .filter((x) => !x.hidden && boardPassFilter(x, state.sightingsFilter))
-    .sort((a, b) => (a.occurred_at || a.reviewed_at || a.created_at || 0) - (b.occurred_at || b.reviewed_at || b.created_at || 0));
+    .filter((x) => !x.hidden && (!laneSet || laneSet.has(x.id)) && boardPassFilter(x, state.sightingsFilter))
+    .map((x) => ({ s: x, t: x.occurred_at || x.reviewed_at || x.created_at || 0 }))
+    .sort((a, b) => state.sightingsSort === 'desc' ? b.t - a.t : a.t - b.t);
   if (!feed.length) {
     list.innerHTML = '<p class="panel-note">No sightings match this filter.</p>';
     return;
   }
+  state.flowCollapsed = state.flowCollapsed || {};
   const frag = document.createDocumentFragment();
-  let lastDay = '';
-  let prev = null;
-  for (const s of feed) {
-    const t = s.occurred_at || s.reviewed_at || s.created_at || 0;
+  let curDay = null, prev = null, dayCount = 0;
+  const flushDay = () => {
+    if (curDay == null) return;
+    const collapsed = !!state.flowCollapsed[curDay.label];
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'flow-day' + (collapsed ? ' collapsed' : '');
+    head.dataset.action = 'flow-day-toggle';
+    head.dataset.day = curDay.label;
+    head.innerHTML = `<span class="flow-caret">${collapsed ? '▸' : '▾'}</span> ${esc(curDay.label)} · ${dayCount} report${dayCount === 1 ? '' : 's'}`;
+    frag.appendChild(head);
+    curDay.nodes.forEach((n) => frag.appendChild(n));
+  };
+  for (const { s, t } of feed) {
     const day = t ? new Date(t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : 'Undated';
-    if (day !== lastDay) {
-      lastDay = day;
-      const d = document.createElement('div');
-      d.className = 'flow-day';
-      d.textContent = day;
-      frag.appendChild(d);
+    if (!curDay || curDay.label !== day) {
+      flushDay();
+      curDay = { label: day, nodes: [] };
+      dayCount = 0;
+      prev = null;
     }
+    dayCount++;
+    if (state.flowCollapsed[day]) { prev = null; continue; }
     const [slabel, sclass] = STATUS_PILL[s.status] || [s.status, 'pill-neutral'];
     const [mlabel, mclass] = MATCH_TAG[s.match_state] || [];
     const thumb = (s.media || []).find((m) => (m.mime || '').startsWith('image/'));
@@ -1005,17 +1028,18 @@ function renderSightings() {
       const pt = prev.occurred_at || prev.reviewed_at || prev.created_at || 0;
       const d = (prev.lat != null && prev.lng != null && s.lat != null && s.lng != null)
         ? haversineM(prev.lat, prev.lng, s.lat, s.lng) : null;
-      const dt = t > pt ? fmtDur(t - pt) : '';
+      const dt = t > pt ? fmtDur(t - pt) : (t < pt ? fmtDur(pt - t) : '');
       if (d != null || dt) {
         const link = document.createElement('div');
         link.className = 'flow-link';
         link.innerHTML = `<span>→ ${d != null ? esc(fmtDist(d)) : ''}${d != null && dt ? ' · ' : ''}${esc(dt)}</span>`;
-        frag.appendChild(link);
+        curDay.nodes.push(link);
       }
     }
-    frag.appendChild(el);
+    curDay.nodes.push(el);
     prev = s;
   }
+  flushDay();
   list.appendChild(frag);
 }
 
@@ -1292,6 +1316,7 @@ function renderBoard() {
       <header class="board-lane-head">
         <input class="board-lane-name" value="${esc(lane.name)}" maxlength="60" data-lane-id="${esc(lane.id)}" />
         <span class="pill pill-neutral">${chain.length}</span>
+        <button type="button" class="icon-button board-lane-feed" data-action="lane-feed" data-id="${esc(lane.id)}" title="Filter Sightings to this lane">☰</button>
         <button type="button" class="icon-button board-lane-del" data-action="lane-delete" data-id="${esc(lane.id)}" title="Delete lane">×</button>
       </header>
       <p class="board-lane-sub">${esc(sub)}</p>
@@ -2877,6 +2902,30 @@ document.addEventListener('click', (event) => {
       api('/api/ops/sightings/followup', { method: 'POST', body: { id: sid, on: el.dataset.on === '1' } })
         .then(() => { showToast(el.dataset.on === '1' ? 'Flagged for follow-up' : 'Follow-up cleared'); refetchOps(); })
         .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
+    case 'sighting-sort': {
+      state.sightingsSort = state.sightingsSort === 'desc' ? 'asc' : 'desc';
+      renderSightings();
+      break;
+    }
+    case 'flow-day-toggle': {
+      state.flowCollapsed = state.flowCollapsed || {};
+      const d = el.dataset.day;
+      if (state.flowCollapsed[d]) delete state.flowCollapsed[d]; else state.flowCollapsed[d] = true;
+      renderSightings();
+      break;
+    }
+    case 'lane-feed': {
+      state.sightingsLane = el.dataset.id || '';
+      state.sightingsFilter = '';
+      openView('sightings');
+      renderSightings();
+      break;
+    }
+    case 'sighting-lane-clear': {
+      state.sightingsLane = '';
+      renderSightings();
       break;
     }
     case 'sighting-filter': {

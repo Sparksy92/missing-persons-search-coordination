@@ -549,8 +549,10 @@ html, body { overflow-x: clip; }
 
 /* sightings tab — vertical investigation flow */
 .sighting-flow { display: block; }
-.flow-day { margin: 16px 0 6px 24px; font-size: 10.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.flow-day { display: block; width: calc(100% - 24px); margin: 16px 0 6px 24px; padding: 0; border: 0; background: none; font: inherit; font-size: 10.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); cursor: pointer; text-align: left; }
 .flow-day:first-child { margin-top: 4px; }
+.flow-day:hover { color: var(--ink); }
+.flow-caret { display: inline-block; width: 12px; color: var(--blue); }
 .flow-node { position: relative; padding: 0 0 14px 24px; cursor: pointer; }
 .flow-node::before { content: ""; position: absolute; left: 6px; top: 16px; bottom: 0; border-left: 2px solid var(--line); }
 .flow-node:last-child::before { display: none; }
