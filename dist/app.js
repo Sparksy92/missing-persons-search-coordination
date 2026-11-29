@@ -2107,14 +2107,53 @@ function initReportPinMap(mapId, latId, lngId, statusId) {
 }
 
 // ---------- investigation map (investigator+) ----------
-// Pins show EVERY non-hidden report at precise coords — the overview map
-// only plots the public confirmed feed. Color encodes status + identity.
+// Full analysis surface: every non-hidden report at precise coords,
+// layer toggles by status/identity, time windows, measure tool, named
+// search zones, live responder positions + trails, density overlay,
+// streets/satellite base layers.
 
 const INVEST_PIN = {
   match: '#2e9e5b', other: '#64748b',
   pending: '#e8a13c', escalated: '#e8a13c',
   verified: '#3d82e6', rejected: '#9aa3ad', accidental: '#9aa3ad'
 };
+const INVEST_GROUPS = [
+  ['match', 'Confirmed', (s) => s.match_state === 'match'],
+  ['other', 'Different person', (s) => s.match_state === 'other'],
+  ['pending', 'Awaiting review', (s) => s.status === 'pending' || s.status === 'escalated'],
+  ['unclear', 'Verified · unclear', (s) => s.status === 'verified' && s.match_state !== 'match' && s.match_state !== 'other'],
+  ['dismissed', 'Rejected', (s) => s.status === 'rejected' || s.status === 'accidental']
+];
+const ZONE_COLORS = ['#7c5cff', '#2e9e5b', '#e8a13c', '#3d82e6', '#e05d5d', '#49a77e', '#b565d8', '#5bb8d6'];
+const investPrefsLoad = () => { try { return JSON.parse(localStorage.getItem('mpa_investmap_v1') || '{}') || {}; } catch { return {}; } };
+function investPrefs() { state.investPrefs = state.investPrefs || investPrefsLoad(); return state.investPrefs; }
+function saveInvestPrefs() { try { localStorage.setItem('mpa_investmap_v1', JSON.stringify(state.investPrefs || {})); } catch {} }
+function searchZones() { return state.ops?.board?.zones || []; }
+function sightingTime(s) { return s.occurred_at || s.reviewed_at || s.created_at || 0; }
+
+function investGroups() {
+  const p = investPrefs();
+  if (!Array.isArray(p.groups)) p.groups = INVEST_GROUPS.map(([k]) => k);
+  return new Set(p.groups);
+}
+function investTimeRange() {
+  const p = investPrefs();
+  if (p.timeFrom || p.timeTo) {
+    return { min: p.timeFrom ? Date.parse(p.timeFrom) : null, max: p.timeTo ? Date.parse(p.timeTo) : null };
+  }
+  const sel = $('#invest-time')?.value || p.timePreset || 'all';
+  if (sel === 'all' || sel === 'custom') return { min: null, max: null };
+  const ms = Number(sel);
+  return Number.isFinite(ms) && ms > 0 ? { min: Date.now() - ms, max: null } : { min: null, max: null };
+}
+function investSightingVisible(s, groups, range) {
+  if (s.hidden || s.lat == null || s.lng == null) return false;
+  if (!INVEST_GROUPS.some(([k, , fn]) => groups.has(k) && fn(s))) return false;
+  const t = sightingTime(s);
+  if (range.min != null && t < range.min) return false;
+  if (range.max != null && t > range.max) return false;
+  return true;
+}
 function investPinColor(s) {
   if (s.match_state === 'match') return INVEST_PIN.match;
   if (s.match_state === 'other') return INVEST_PIN.other;
@@ -2125,35 +2164,163 @@ function initInvestMap() {
   const el = $('#invest-map');
   if (!el || state.investMap || typeof L === 'undefined') return;
   state.investMap = L.map(el, { zoomControl: true, attributionControl: true });
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  state.investStreets = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
   }).addTo(state.investMap);
-  state.investLayer = L.layerGroup().addTo(state.investMap);
+  state.investSat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19,
+    attribution: 'Esri, Maxar, Earthstar Geographics'
+  });
+  state.investSightLayer = L.layerGroup().addTo(state.investMap);
+  state.investZoneLayer = L.layerGroup().addTo(state.investMap);
+  state.investRespLayer = L.layerGroup().addTo(state.investMap);
+  state.investTrailLayer = L.layerGroup().addTo(state.investMap);
+  state.investDensityLayer = L.layerGroup().addTo(state.investMap);
+  state.investMeasureLayer = L.layerGroup().addTo(state.investMap);
+  state.investTmpLayer = L.layerGroup().addTo(state.investMap);
+  state.investTool = {};
+  state.investMeasure = [];
   const c = state.public?.mapCenter;
   state.investMap.setView(c && c.lat != null ? [c.lat, c.lng] : [44.2312, -76.486], c?.zoom || 12);
+  state.investMap.on('click', (e) => {
+    if (state.investTool?.drawZone) { investDrawZoneClick(e.latlng); return; }
+    if (state.investTool?.measure) investMeasureClick(e.latlng);
+  });
   setTimeout(() => state.investMap.invalidateSize(), 60);
+}
+
+function wireInvestControls() {
+  const p = investPrefs();
+  const timeSel = $('#invest-time');
+  if (timeSel && !timeSel.dataset.wired) {
+    timeSel.dataset.wired = '1';
+    if (p.timePreset) timeSel.value = p.timePreset;
+    timeSel.addEventListener('change', () => {
+      p.timePreset = timeSel.value;
+      if (timeSel.value !== 'custom') { p.timeFrom = p.timeTo = null; }
+      saveInvestPrefs();
+      syncInvestControlVisibility();
+      renderInvestMap();
+    });
+  }
+  for (const [id, key] of [['invest-from', 'timeFrom'], ['invest-to', 'timeTo']]) {
+    const el = document.getElementById(id);
+    if (!el || el.dataset.wired) continue;
+    el.dataset.wired = '1';
+    if (p[key]) el.value = p[key];
+    el.addEventListener('change', () => { p[key] = el.value || null; saveInvestPrefs(); renderInvestMap(); });
+  }
+  for (const [id, key, dflt] of [
+    ['invest-responders', 'showResponders', false],
+    ['invest-trails', 'showTrails', false],
+    ['invest-zones', 'showZones', true],
+    ['invest-density', 'showDensity', false]
+  ]) {
+    const el = document.getElementById(id);
+    if (!el || el.dataset.wired) continue;
+    el.dataset.wired = '1';
+    el.checked = p[key] !== undefined ? !!p[key] : dflt;
+    el.addEventListener('change', () => { p[key] = el.checked; saveInvestPrefs(); renderInvestMap(); });
+  }
+  syncInvestControlVisibility();
+  const base = p.base === 'sat' ? 'sat' : 'street';
+  document.querySelectorAll('[data-action="invest-base"]').forEach((b) => b.classList.toggle('active', b.dataset.base === base));
+}
+function syncInvestControlVisibility() {
+  const cr = $('#invest-custom-range');
+  if (cr) cr.hidden = ($('#invest-time')?.value !== 'custom');
+}
+
+function renderInvestChips(all) {
+  const el = $('#invest-layer-chips');
+  if (!el) return;
+  const groups = investGroups();
+  el.innerHTML = INVEST_GROUPS.map(([k, label, fn]) => {
+    const n = all.filter((s) => !s.hidden && fn(s)).length;
+    return `<button type="button" class="board-filter${groups.has(k) ? ' active' : ''}" data-action="invest-group" data-g="${k}">${label} · ${n}</button>`;
+  }).join('');
+}
+
+function renderInvestZones() {
+  const el = $('#invest-zones-list');
+  if (!el) return;
+  const zones = searchZones();
+  el.innerHTML = zones.length ? `<p class="eyebrow invest-zones-head">SEARCH ZONES</p>` + zones.map((z) => `
+    <div class="session-row">
+      <div><strong><i class="lg-dot" style="background:${esc(z.color)}"></i> ${esc(z.name)}</strong>
+      <small>${esc(fmtDist(z.radiusM))} radius · ${esc(fmtTime(z.createdAt))} · ${esc(z.createdBy || 'team')}</small></div>
+      <button class="button button-small button-secondary" data-action="zone-delete" data-id="${esc(z.id)}">Remove</button>
+    </div>`).join('') : '';
+}
+
+let investTrailTimer = null;
+function renderInvestResponders() {
+  const p = investPrefs();
+  const showR = !!p.showResponders, showT = !!p.showTrails;
+  if (state.investRespLayer) state.investRespLayer.clearLayers();
+  if (state.investTrailLayer) state.investTrailLayer.clearLayers();
+  if (!showR && !showT) return;
+  const responders = state.ops?.responders || [];
+  for (const r of responders) {
+    const pos = [r.lat, r.lng];
+    if (showR) {
+      const mine = state.ops?.myCheckin?.sessionKey === r.sessionKey;
+      const icon = L.divIcon({
+        className: 'responder-marker',
+        html: `<div class="responder-pin ${mine ? 'pin-me' : 'pin-team'}"><span>${esc((r.tag || '?').slice(0, 2).toUpperCase())}</span></div>`,
+        iconSize: [34, 34], iconAnchor: [17, 17]
+      });
+      const color = mine ? '#eb8d4d' : '#49a77e';
+      L.marker(pos, { icon, zIndexOffset: mine ? 1000 : 0 }).addTo(state.investRespLayer)
+        .bindTooltip(`${esc(r.tag)}${r.scope === 'live' ? ' · LIVE' : ''}<br><small>${esc(fmtTime(r.updatedAt))}</small>`, { sticky: true });
+      if (r.accuracy != null && r.accuracy < 500) {
+        L.circle(pos, { radius: r.accuracy, color, weight: 1, fillOpacity: 0.08 }).addTo(state.investRespLayer);
+      }
+    }
+  }
+  if (showT) {
+    clearTimeout(investTrailTimer);
+    investTrailTimer = setTimeout(async () => {
+      for (const r of responders) {
+        try {
+          const data = await api(`/api/checkin/trail?checkinId=${encodeURIComponent(r.checkinId)}`);
+          if (data.points && data.points.length > 1 && state.investTrailLayer) {
+            L.polyline(data.points.map((pt) => [pt.lat, pt.lng]),
+              { color: '#49a77e', weight: 3, opacity: 0.55, dashArray: '2 6' }).addTo(state.investTrailLayer);
+          }
+        } catch { /* trail optional */ }
+      }
+    }, 1200);
+  }
 }
 
 function renderInvestMap() {
   if (!isInvestigator()) return;
   initInvestMap();
-  if (!state.investMap || !state.investLayer) return;
-  state.investLayer.clearLayers();
+  if (!state.investMap || !state.investSightLayer) return;
+  wireInvestControls();
+  const groups = investGroups();
+  const range = investTimeRange();
+  const all = boardSightings();
+  const vis = all.filter((s) => investSightingVisible(s, groups, range));
+  renderInvestChips(all);
+  renderInvestZones();
+
+  state.investSightLayer.clearLayers();
   const bounds = [];
-  for (const s of boardSightings()) {
-    if (s.hidden || s.lat == null || s.lng == null) continue;
+  for (const s of vis) {
     const col = investPinColor(s);
     if (s.radius_m > 0) {
       L.circle([s.lat, s.lng], {
         radius: s.radius_m, color: col, weight: 1.5,
         dashArray: '4 4', fillColor: col, fillOpacity: 0.07
-      }).addTo(state.investLayer);
+      }).addTo(state.investSightLayer);
     }
     L.circleMarker([s.lat, s.lng], {
       radius: 9, color: '#ffffff', weight: 2.5,
       fillColor: col, fillOpacity: 0.95
-    }).addTo(state.investLayer)
+    }).addTo(state.investSightLayer)
       .bindTooltip(`<b>${esc(s.public_title || s.area_text || 'Report')}</b><br>${esc(s.when_text || '')}`, { sticky: true })
       .on('click', () => {
         state.boardModalSid = s.id;
@@ -2161,11 +2328,122 @@ function renderInvestMap() {
       });
     bounds.push([s.lat, s.lng]);
   }
+
+  // density overlay — sighting clusters as heat bubbles
+  state.investDensityLayer.clearLayers();
+  if (investPrefs().showDensity) {
+    const cells = {};
+    for (const s of vis) {
+      const k = `${Math.round(s.lat / 0.008)}:${Math.round(s.lng / 0.008)}`;
+      const c = cells[k] || (cells[k] = { lat: 0, lng: 0, n: 0 });
+      c.lat += s.lat; c.lng += s.lng; c.n++;
+    }
+    for (const c of Object.values(cells)) {
+      L.circleMarker([c.lat / c.n, c.lng / c.n], {
+        radius: 16 + Math.min(c.n, 12) * 5, color: 'transparent', weight: 0,
+        fillColor: '#e8a13c', fillOpacity: 0.14
+      }).addTo(state.investDensityLayer)
+        .bindTooltip(`${c.n} report${c.n === 1 ? '' : 's'} in this area`, { sticky: true });
+    }
+  }
+
+  // search zones
+  state.investZoneLayer.clearLayers();
+  if (investPrefs().showZones !== false) {
+    for (const z of searchZones()) {
+      L.circle([z.lat, z.lng], {
+        radius: z.radiusM, color: z.color, weight: 2,
+        dashArray: '8 6', fillColor: z.color, fillOpacity: 0.08
+      }).addTo(state.investZoneLayer)
+        .bindTooltip(`<b>${esc(z.name)}</b><br>${esc(fmtDist(z.radiusM))} radius · ${esc(fmtTime(z.createdAt))} · ${esc(z.createdBy || 'team')}`, { sticky: true });
+    }
+  }
+
+  renderInvestResponders();
+
+  const statusEl = $('#invest-map-status');
+  if (statusEl && !state.investTool?.measure) {
+    const total = all.filter((s) => !s.hidden).length;
+    const noLoc = all.filter((s) => !s.hidden && (s.lat == null || s.lng == null)).length;
+    statusEl.textContent = `${vis.length} of ${total} reports shown${noLoc ? ` · ${noLoc} have no location` : ''}`;
+  }
+
   state._investBounds = bounds;
-  if (bounds.length && !state._investFitDone) {
+  const el = $('#invest-map');
+  if (bounds.length && !state._investFitDone && el && el.offsetWidth) {
     state._investFitDone = true;
     state.investMap.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
   }
+}
+
+// ---- measure tool ----
+function investMeasureClick(ll) {
+  state.investMeasure.push({ lat: ll.lat, lng: ll.lng });
+  renderInvestMeasure();
+}
+function renderInvestMeasure() {
+  const layer = state.investMeasureLayer;
+  if (!layer) return;
+  layer.clearLayers();
+  const pts = state.investMeasure || [];
+  pts.forEach((p) => L.circleMarker([p.lat, p.lng], {
+    radius: 6, color: '#ffffff', weight: 2, fillColor: '#eb8d4d', fillOpacity: 1
+  }).addTo(layer));
+  const statusEl = $('#invest-map-status');
+  if (pts.length < 2) {
+    if (statusEl) statusEl.textContent = `Measure — ${pts.length} point${pts.length === 1 ? '' : 's'} placed · click more points or Clear`;
+    return;
+  }
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const d = haversineM(pts[i - 1].lat, pts[i - 1].lng, pts[i].lat, pts[i].lng);
+    total += d;
+    const mid = [(pts[i - 1].lat + pts[i].lat) / 2, (pts[i - 1].lng + pts[i].lng) / 2];
+    L.marker(mid, {
+      icon: L.divIcon({ className: 'measure-label', html: `<span>${esc(fmtDist(d))}</span>`, iconSize: [0, 0] }),
+      interactive: false
+    }).addTo(layer);
+  }
+  L.polyline(pts.map((p) => [p.lat, p.lng]), { color: '#eb8d4d', weight: 3, dashArray: '6 6' }).addTo(layer);
+  // implied travel times for the whole route
+  const modes = [['on foot', 5], ['by bike', 15], ['by car', 45]]
+    .map(([m, kmh]) => `${m} ~${fmtDur((total / 1000 / kmh) * 3600000)}`).join(' · ');
+  if (statusEl) statusEl.textContent = `Measure — ${pts.length} points · ${esc(fmtDist(total))} total · ${modes} · click more or Clear`;
+}
+function investClearMeasure() {
+  state.investMeasure = [];
+  if (state.investMeasureLayer) state.investMeasureLayer.clearLayers();
+  if (state.investTool) state.investTool.measure = false;
+  const btn = $('#invest-measure-btn');
+  if (btn) btn.classList.remove('active');
+  const clr = $('#invest-clear-measure');
+  if (clr) clr.hidden = true;
+  renderInvestMap();
+}
+
+// ---- search zone drawing ----
+function investDrawZoneClick(ll) {
+  if (state.investTool) state.investTool.drawZone = false;
+  const dzBtn = document.querySelector('[data-action="invest-draw-zone"]');
+  if (dzBtn) dzBtn.classList.remove('active');
+  // preview marker while prompting
+  state.investTmpLayer?.clearLayers();
+  const tmp = L.circleMarker([ll.lat, ll.lng], { radius: 8, color: '#7c5cff', weight: 3, fillOpacity: 0.4 }).addTo(state.investTmpLayer);
+  const radiusM = Number(prompt('Search zone radius in meters (e.g. 500):'));
+  if (!Number.isFinite(radiusM) || radiusM <= 0 || radiusM > 100000) {
+    state.investTmpLayer?.removeLayer(tmp);
+    return;
+  }
+  const name = (prompt('Zone name:', 'Search zone') || 'Search zone').trim() || 'Search zone';
+  const color = ZONE_COLORS[searchZones().length % ZONE_COLORS.length];
+  api('/api/ops/board/zone', {
+    method: 'POST',
+    body: { action: 'create', name, lat: ll.lat, lng: ll.lng, radiusM: Math.round(radiusM), color }
+  }).then(() => {
+    state.investTmpLayer?.removeLayer(tmp);
+    showToast(`Zone "${name}" added`);
+    refetchOps();
+  }).catch((e) => { state.investTmpLayer?.removeLayer(tmp); showToast(e.message || 'failed'); });
 }
 
 // ---------- map ----------
@@ -2950,6 +3228,54 @@ document.addEventListener('click', (event) => {
       }
       break;
     }
+    case 'invest-group': {
+      const g = el.dataset.g;
+      const groups = investGroups();
+      if (groups.has(g)) groups.delete(g); else groups.add(g);
+      investPrefs().groups = INVEST_GROUPS.map(([k]) => k).filter((k) => groups.has(k));
+      saveInvestPrefs();
+      renderInvestMap();
+      break;
+    }
+    case 'invest-base': {
+      const p = investPrefs();
+      p.base = el.dataset.base === 'sat' ? 'sat' : 'street';
+      saveInvestPrefs();
+      if (state.investMap && state.investStreets && state.investSat) {
+        if (p.base === 'sat') { state.investSat.addTo(state.investMap); state.investStreets.remove(); }
+        else { state.investStreets.addTo(state.investMap); state.investSat.remove(); }
+      }
+      document.querySelectorAll('[data-action="invest-base"]').forEach((b) => b.classList.toggle('active', b.dataset.base === p.base));
+      break;
+    }
+    case 'invest-measure': {
+      if (!state.investTool) state.investTool = {};
+      state.investTool.measure = !state.investTool.measure;
+      const on = !!state.investTool.measure;
+      el.classList.toggle('active', on);
+      const clr = $('#invest-clear-measure');
+      if (clr) clr.hidden = !on && !(state.investMeasure || []).length;
+      const st = $('#invest-map-status');
+      if (st && on) st.textContent = 'Measure mode — click points on the map';
+      else if (st && !on) renderInvestMap();
+      break;
+    }
+    case 'invest-clear-measure': investClearMeasure(); break;
+    case 'invest-draw-zone': {
+      if (!state.investTool) state.investTool = {};
+      state.investTool.drawZone = !state.investTool.drawZone;
+      el.classList.toggle('active', !!state.investTool.drawZone);
+      const st = $('#invest-map-status');
+      if (st) st.textContent = state.investTool.drawZone ? 'Draw zone — click the map to place the center' : '';
+      break;
+    }
+    case 'zone-delete': {
+      api('/api/ops/board/zone', { method: 'POST', body: { action: 'delete', id: el.dataset.id } })
+        .then(() => { showToast('Zone removed'); refetchOps(); })
+        .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
+
     case 'sighting-sort': {
       state.sightingsSort = state.sightingsSort === 'desc' ? 'asc' : 'desc';
       renderSightings();

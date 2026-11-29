@@ -298,17 +298,49 @@
               <div class="list-panel board-panel">
                 <div class="list-panel-head">
                   <div><p class="eyebrow">INVESTIGATION MAP</p><h3>Sighting map</h3></div>
-                  <button type="button" class="button button-secondary button-small" data-action="invest-map-fit">Fit all</button>
+                  <button type="button" class="button button-secondary button-small" data-action="invest-map-fit">Fit visible</button>
                 </div>
-                <p class="panel-note">Every report plotted at its precise location. Pin color = review status and identity — click a pin for full details.</p>
+                <p class="panel-note">Every report plotted at its precise location. Click a pin for full details.</p>
+                <div class="invest-toolbar">
+                  <div class="invest-tb-row" id="invest-layer-chips"></div>
+                  <div class="invest-tb-row invest-tb-controls">
+                    <select id="invest-time" class="invest-select" aria-label="Time window">
+                      <option value="all">All time</option>
+                      <option value="86400000">Last 24 hours</option>
+                      <option value="172800000">Last 48 hours</option>
+                      <option value="604800000">Last 7 days</option>
+                      <option value="2592000000">Last 30 days</option>
+                      <option value="custom">Custom range…</option>
+                    </select>
+                    <span id="invest-custom-range" hidden>
+                      <input type="datetime-local" id="invest-from" aria-label="From" />
+                      <span>→</span>
+                      <input type="datetime-local" id="invest-to" aria-label="To" />
+                    </span>
+                    <label class="invest-check"><input type="checkbox" id="invest-responders" /> Team</label>
+                    <label class="invest-check"><input type="checkbox" id="invest-trails" /> Trails</label>
+                    <label class="invest-check"><input type="checkbox" id="invest-zones" checked /> Zones</label>
+                    <label class="invest-check"><input type="checkbox" id="invest-density" /> Density</label>
+                  </div>
+                  <div class="invest-tb-row">
+                    <button type="button" class="board-filter" data-action="invest-base" data-base="street">Streets</button>
+                    <button type="button" class="board-filter" data-action="invest-base" data-base="sat">Satellite</button>
+                    <button type="button" class="board-filter" id="invest-measure-btn" data-action="invest-measure">Measure</button>
+                    <button type="button" class="board-filter" data-action="invest-clear-measure" id="invest-clear-measure" hidden>Clear</button>
+                    <button type="button" class="board-filter" data-action="invest-draw-zone">+ Search zone</button>
+                  </div>
+                </div>
                 <div id="invest-map" class="leaflet-map invest-map" role="application" aria-label="Investigation sighting map"></div>
+                <p class="panel-note" id="invest-map-status"></p>
                 <div class="invest-map-legend">
                   <span><i class="lg-dot" style="background:#2e9e5b"></i>confirmed match</span>
                   <span><i class="lg-dot" style="background:#64748b"></i>different person</span>
                   <span><i class="lg-dot" style="background:#e8a13c"></i>awaiting review</span>
                   <span><i class="lg-dot" style="background:#3d82e6"></i>verified · unclear</span>
                   <span><i class="lg-dot" style="background:#9aa3ad"></i>rejected</span>
+                  <span><i class="lg-dot" style="background:#eb8d4d"></i>team member</span>
                 </div>
+                <div id="invest-zones-list"></div>
               </div>
             </div>
 

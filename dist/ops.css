@@ -588,3 +588,22 @@ html, body { overflow-x: clip; }
 .invest-map-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .lg-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 @media (max-width: 700px) { .invest-map { height: 380px; } }
+
+/* investigation map — full system */
+.invest-map { height: 68vh; min-height: 420px; border-radius: 12px; border: 1px solid var(--line); z-index: 1; }
+.invest-toolbar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.invest-tb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.invest-tb-controls { gap: 10px; }
+.invest-select { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); color: var(--ink); }
+.invest-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.invest-check input { accent-color: var(--blue); }
+#invest-custom-range { display: inline-flex; align-items: center; gap: 6px; }
+#invest-custom-range input { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); color: var(--ink); }
+.invest-zones-head { margin: 14px 0 6px; }
+.measure-label { background: none; border: none; }
+.measure-label span { background: rgba(20,24,31,.85); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 10px; white-space: nowrap; transform: translate(-50%,-140%); display: inline-block; }
+@media (max-width: 700px) {
+  .invest-map { height: 60vh; min-height: 320px; }
+  .invest-tb-controls { gap: 8px; }
+}
+

@@ -58,7 +58,7 @@ import {
   createRecoveryCode, findRecoveryCode, consumeRecoveryCode, listRecoveryCodes, deleteRecoveryCodes,
   ensureBoardLanes, listBoardLanes, listBoardItems, upsertBoardItem, deleteBoardItem,
   createBoardLane, renameBoardLane, deleteBoardLane, reorderBoardLanes, listAllSightingsOps,
-  setSightingBoardHidden, setSightingMatch, setSightingOccurredAt, setSightingFollowUp, deleteEnrollmentCode
+  setSightingBoardHidden, setSightingMatch, setSightingOccurredAt, setSightingFollowUp, deleteEnrollmentCode, listSearchZones, createSearchZone, deleteSearchZone
 } from './lib/db.js';
 import {
   registrationOptions, authenticationOptions, verifyRegistration, verifyAuthentication,
@@ -435,6 +435,11 @@ function opsState(sess) {
         items: listBoardItems().map((i) => ({
           sightingId: i.sighting_id, laneId: i.lane_id,
           eventAt: i.event_at, sort: i.sort
+        })),
+        zones: listSearchZones().map((z) => ({
+          id: z.id, name: z.name, lat: z.lat, lng: z.lng,
+          radiusM: z.radius_m, color: z.color, note: z.note,
+          createdBy: z.created_by_tag, createdAt: z.created_at
         })),
         sightings: listAllSightingsOps().map((s) => ({
           id: s.id, created_at: s.created_at, source: s.source, status: s.status,
@@ -1728,6 +1733,34 @@ async function handleBoardLanes(req, res, sess) {
   sendJSON(res, 200, { ok: true });
 }
 
+async function handleBoardZone(req, res, sess) {
+  if (!isInvestigator(sess.tier)) return sendError(res, 403, 'investigator access required');
+  const body = await readBody(req);
+  const action = str(body.action, 20);
+  if (action === 'create') {
+    const name = str(body.name, 60) || 'Search zone';
+    const lat = Number(body.lat), lng = Number(body.lng);
+    const radiusM = Math.round(Number(body.radiusM));
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      return sendError(res, 400, 'invalid coordinates');
+    }
+    if (!(radiusM > 0 && radiusM <= 100000)) return sendError(res, 400, 'radius must be 1m–100km');
+    const color = /^#[0-9a-fA-F]{6}$/.test(body.color || '') ? body.color : '#7c5cff';
+    const note = str(body.note, 200) || null;
+    const id = createSearchZone({ name, lat, lng, radiusM, color, note }, sess.tag);
+    auditReq(req, sess, 'board.zone.create', 'zone', id, { name, lat, lng, radiusM });
+  } else if (action === 'delete') {
+    const id = str(body.id, 64);
+    if (!id) return sendError(res, 400, 'id required');
+    if (!deleteSearchZone(id)) return sendError(res, 404, 'unknown zone');
+    auditReq(req, sess, 'board.zone.delete', 'zone', id, {});
+  } else {
+    return sendError(res, 400, 'unknown action');
+  }
+  hub.broadcast('ops-investigators', 'board.changed', { ts: now() });
+  sendJSON(res, 200, { ok: true });
+}
+
 async function handleAuditList(req, res, sess) {
   if (sess.tier !== 'admin') return sendError(res, 403, 'admin only');
   const rows = db.prepare('SELECT * FROM audit_events ORDER BY ts DESC LIMIT 150').all();
@@ -2203,6 +2236,9 @@ const server = createServer(async (req, res) => {
       }
       if (pathname === '/api/ops/board/lanes' && method === 'POST') {
         return await handleBoardLanes(req, res, sess);
+      }
+      if (pathname === '/api/ops/board/zone' && method === 'POST') {
+        return await handleBoardZone(req, res, sess);
       }
       if (pathname === '/api/ops/audit' && method === 'GET') {
         return await handleAuditList(req, res, sess);
