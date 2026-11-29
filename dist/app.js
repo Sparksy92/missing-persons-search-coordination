@@ -210,6 +210,10 @@ function renderViewBadges() {
     if (isInvestigator() && state.view !== 'access') {
       counts.access = (ops.investigatorAccounts || []).filter((a) => a.status === 'pending').length;
     }
+    if (isInvestigator() && state.view !== 'board' && state.ops?.board) {
+      const placed = new Set((state.ops.board.items || []).filter((i) => i.laneId).map((i) => i.sightingId));
+      counts.board = (state.ops.board.sightings || []).filter((s) => !placed.has(s.id)).length;
+    }
   }
   $$('#view-nav .view-tab').forEach((tab) => {
     tab.querySelector('.view-badge')?.remove();
@@ -680,6 +684,48 @@ document.addEventListener('change', async (event) => {
       showToast(err.message || 'upload failed');
     }
   }
+  const laneName = event.target.closest?.('.board-lane-name');
+  if (laneName && isInvestigator()) {
+    const name = laneName.value.trim();
+    if (name && name !== laneName.defaultValue) {
+      api('/api/ops/board/lanes', { method: 'POST', body: { action: 'rename', id: laneName.dataset.laneId, name } })
+        .then(() => refetchOps())
+        .catch((e) => { showToast(e.message || 'rename failed'); renderBoard(); });
+    }
+  }
+});
+
+// ---------- board drag & drop ----------
+let boardDragSid = null;
+document.addEventListener('dragstart', (event) => {
+  const card = event.target.closest?.('.board-card');
+  if (!card || !isInvestigator()) return;
+  boardDragSid = card.dataset.sid;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', boardDragSid);
+});
+document.addEventListener('dragover', (event) => {
+  const zone = event.target.closest?.('[data-lane-drop], #board-pool');
+  if (!zone || !boardDragSid) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  zone.classList.add('drag-over');
+});
+document.addEventListener('dragleave', (event) => {
+  const zone = event.target.closest?.('[data-lane-drop], #board-pool');
+  if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove('drag-over');
+});
+document.addEventListener('drop', (event) => {
+  const zone = event.target.closest?.('[data-lane-drop], #board-pool');
+  if (!zone || !boardDragSid) return;
+  event.preventDefault();
+  zone.classList.remove('drag-over');
+  const sid = boardDragSid;
+  boardDragSid = null;
+  const laneId = zone.dataset.laneDrop || null;
+  const beforeCard = event.target.closest?.('.board-card');
+  const beforeSid = beforeCard && beforeCard.dataset.sid !== sid ? beforeCard.dataset.sid : null;
+  boardDropItem(sid, laneId, beforeSid).catch((e) => showToast(e.message || 'board update failed'));
 });
 
 document.addEventListener('click', (event) => {
@@ -741,6 +787,7 @@ function connectEvents() {
   es.addEventListener('sighting.pending', () => scheduleOpsRefresh(1000));
   es.addEventListener('sighting.updated', () => scheduleOpsRefresh(800));
   es.addEventListener('sighting.verified', () => scheduleOpsRefresh(800));
+  es.addEventListener('board.changed', () => { if (isInvestigator()) scheduleOpsRefresh(800); });
   es.addEventListener('users.changed', () => { if (isTeam()) scheduleOpsRefresh(800); });
   es.addEventListener('notify', (e) => showActivityNotification(JSON.parse(e.data)));
 
@@ -791,6 +838,7 @@ function applyOps(ops) {
   renderSightings();
   renderMyReports();
   renderReviewQueue();
+  renderBoard();
   renderTasks();
   renderResponders();
   renderSessions();
@@ -955,6 +1003,275 @@ function renderReviewQueue() {
       <time>${esc(fmtTime(s.created_at))}</time>`;
     listEl.appendChild(el);
   }
+}
+
+// ---------- investigation board ----------
+// Investigator+ : custom lanes, all sightings (every status), drag & drop,
+// event times, distance/mode analysis. Family : read-only verified timeline.
+
+function boardSightings() {
+  if (isInvestigator() && state.ops?.board) return state.ops.board.sightings || [];
+  // public feed is verified-only and coarse — normalize the fields cards expect
+  return (state.public?.sightings || []).map((s) => ({ ...s, status: 'verified' }));
+}
+function boardItems() { return state.ops?.board?.items || []; }
+function boardLanes() { return state.ops?.board?.lanes || []; }
+function boardItemFor(sid) { return boardItems().find((i) => i.sightingId === sid) || null; }
+function boardSightingById(id) {
+  return boardSightings().find((s) => s.id === id)
+    || (state.ops?.pendingSightings || []).find((s) => s.id === id)
+    || (state.ops?.sightings || []).find((s) => s.id === id);
+}
+
+function haversineM(aLat, aLng, bLat, bLng) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (bLat - aLat) * rad, dLng = (bLng - aLng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function fmtDist(m) {
+  if (m == null) return '';
+  return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+}
+const STATUS_PILL = {
+  verified: ['Verified', 'pill-green'], pending: ['Pending', 'pill-amber'],
+  escalated: ['Escalated', 'pill-amber'], rejected: ['Rejected', 'pill-neutral'],
+  accidental: ['Accidental', 'pill-neutral']
+};
+
+function boardCardHtml(s, distToNext) {
+  const [slabel, sclass] = STATUS_PILL[s.status] || [s.status, 'pill-neutral'];
+  const item = boardItemFor(s.id);
+  const ev = item?.eventAt ? fmtTime(item.eventAt) : '';
+  return `
+    <article class="board-card st-${esc(s.status)}" draggable="${isInvestigator() ? 'true' : 'false'}" data-sid="${esc(s.id)}" data-action="board-detail">
+      <header><strong>${esc(s.public_title || s.area_text || 'Report')}</strong><span class="pill ${sclass}">${slabel}</span></header>
+      <small class="board-card-when">${esc(s.when_text || fmtTime(s.reviewed_at || s.created_at))}</small>
+      <small class="board-card-area">${esc(s.area_text || s.zone || 'area unknown')}${s.direction ? ' · ' + esc(s.direction) : ''}</small>
+      <div class="board-card-meta">
+        ${s.confidence ? `<span class="pill pill-neutral">${esc(s.confidence)}</span>` : ''}
+        ${ev ? `<span class="board-event">🕒 ${esc(ev)}</span>` : ''}
+        ${distToNext != null ? `<span class="board-dist">⇄ ${esc(fmtDist(distToNext))}</span>` : ''}
+      </div>
+    </article>`;
+}
+
+// distance between this card and the next card in the same lane
+function boardLaneChain(laneId, sightings) {
+  const items = boardItems().filter((i) => (i.laneId || null) === (laneId || null))
+    .sort((a, b) => (a.sort || 0) - (b.sort || 0));
+  const cards = [];
+  for (const it of items) {
+    const s = sightings.find((x) => x.id === it.sightingId);
+    if (s) cards.push({ s, item: it });
+  }
+  return cards;
+}
+
+function renderBoard() {
+  const canvas = $('#board-canvas');
+  if (!canvas) return;
+  const canEdit = isInvestigator();
+  const sightings = boardSightings();
+  const pill = $('#board-mode-pill');
+  const hint = $('#board-hint');
+  const toolbar = $('#board-toolbar');
+  if (toolbar) toolbar.hidden = !canEdit;
+  if (pill) pill.textContent = canEdit ? 'investigator board — drag to arrange' : 'verified timeline — read-only';
+  if (hint) hint.textContent = canEdit
+    ? 'Drag cards between lanes and reorder them. Click a card for full details. Set 🕒 event times to enable distance/speed analysis between neighbors.'
+    : 'Verified reports in time order. Full investigation detail is shared with the search team only.';
+
+  // ---- analysis strip ----
+  const analysis = $('#board-analysis');
+  if (analysis) {
+    const chips = [];
+    if (canEdit) {
+      const byStatus = {};
+      for (const s of sightings) byStatus[s.status] = (byStatus[s.status] || 0) + 1;
+      chips.push(`<span class="board-chip">${sightings.length} reports</span>`);
+      for (const [st, n] of Object.entries(byStatus)) chips.push(`<span class="board-chip">${n} ${esc(st)}</span>`);
+      // frequent areas
+      const areas = {};
+      for (const s of sightings) {
+        const a = s.area_text || s.zone || s.public_title || 'unknown';
+        areas[a] = (areas[a] || 0) + 1;
+      }
+      const top = Object.entries(areas).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      for (const [a, n] of top) if (n > 1) chips.push(`<span class="board-chip board-chip-hot">${n}× ${esc(a.slice(0, 40))}</span>`);
+    } else {
+      chips.push(`<span class="board-chip">${sightings.length} verified reports</span>`);
+    }
+    analysis.innerHTML = chips.join('');
+  }
+
+  canvas.innerHTML = '';
+
+  if (!canEdit) {
+    const pw = $('#board-pool-wrap');
+    if (pw) pw.hidden = true;
+    // family read-only timeline: verified feed, oldest → newest
+    const feed = [...sightings].sort((a, b) => (a.reviewed_at || a.created_at || 0) - (b.reviewed_at || b.created_at || 0));
+    const lane = document.createElement('section');
+    lane.className = 'board-lane';
+    lane.innerHTML = `<header class="board-lane-head"><span class="board-lane-name">Verified timeline</span><span class="pill pill-neutral">${feed.length}</span></header>
+      <div class="board-cards">${feed.map((s, i) => {
+        const nxt = feed[i + 1];
+        const d = (nxt && s.lat != null && s.lng != null && nxt.lat != null && nxt.lng != null)
+          ? haversineM(s.lat, s.lng, nxt.lat, nxt.lng) : null;
+        return boardCardHtml(s, d);
+      }).join('')}</div>`;
+    canvas.appendChild(lane);
+    return;
+  }
+
+  // ---- investigator board: lanes + pool ----
+  const lanes = boardLanes();
+  // "placed" = has a board item assigned to a real lane; lane-less items
+  // and sightings with no item row both live in the unplaced pool
+  const placed = new Set(boardItems().filter((i) => i.laneId).map((i) => i.sightingId));
+  const pool = sightings.filter((s) => !placed.has(s.id));
+
+  const laneEl = (lane) => {
+    const sec = document.createElement('section');
+    sec.className = 'board-lane';
+    sec.dataset.lane = lane.id;
+    const chain = boardLaneChain(lane.id, sightings);
+    const cardsHtml = chain.map(({ s }, i) => {
+      const nxt = chain[i + 1]?.s;
+      const d = (nxt && s.lat != null && s.lng != null && nxt.lat != null && nxt.lng != null)
+        ? haversineM(s.lat, s.lng, nxt.lat, nxt.lng) : null;
+      // speed/mode hint when both neighbors carry event times
+      let mode = '';
+      const it1 = boardItemFor(s.id), it2 = nxt && boardItemFor(nxt.id);
+      if (d != null && it1?.eventAt && it2?.eventAt && it2.eventAt > it1.eventAt) {
+        const kmh = (d / 1000) / ((it2.eventAt - it1.eventAt) / 3600000);
+        if (kmh > 1) mode = kmh > 25 ? ' · 🚗?' : kmh > 8 ? ' · bike?' : ' · on foot?';
+      }
+      return boardCardHtml(s, null).replace('</article>', '') +
+        (d != null ? `<span class="board-link">${esc(fmtDist(d))}${mode}</span>` : '') + '</article>';
+    }).join('');
+    sec.innerHTML = `
+      <header class="board-lane-head">
+        <input class="board-lane-name" value="${esc(lane.name)}" maxlength="60" data-lane-id="${esc(lane.id)}" />
+        <span class="pill pill-neutral">${chain.length}</span>
+        <button type="button" class="icon-button board-lane-del" data-action="lane-delete" data-id="${esc(lane.id)}" title="Delete lane">×</button>
+      </header>
+      <div class="board-cards" data-lane-drop="${esc(lane.id)}">${cardsHtml || '<p class="panel-note board-empty">drop reports here</p>'}</div>`;
+    return sec;
+  };
+
+  for (const lane of lanes) canvas.appendChild(laneEl(lane));
+
+  // unplaced pool
+  const poolWrap = $('#board-pool-wrap');
+  if (poolWrap) {
+    poolWrap.hidden = !pool.length;
+    const poolEl = $('#board-pool');
+    if (poolEl) poolEl.innerHTML = pool.map((s) => boardCardHtml(s, null)).join('');
+  }
+
+  const addBtn = $('#board-add-lane');
+  if (addBtn && !addBtn.dataset.wired) {
+    addBtn.dataset.wired = '1';
+    addBtn.addEventListener('click', async () => {
+      const name = prompt('Lane name (e.g. "Vehicle sightings", "Tuesday AM")');
+      if (!name?.trim()) return;
+      try { await api('/api/ops/board/lanes', { method: 'POST', body: { action: 'create', name: name.trim() } }); refetchOps(); }
+      catch (e) { showToast(e.message || 'failed'); }
+    });
+  }
+}
+
+async function boardDropItem(sid, laneId, beforeSid) {
+  // compute sort from the sorted item list in the target lane
+  const items = boardItems().filter((i) => (i.laneId || null) === (laneId || null))
+    .sort((a, b) => (a.sort || 0) - (b.sort || 0));
+  let sort;
+  if (beforeSid) {
+    const idx = items.findIndex((i) => i.sightingId === beforeSid);
+    const prevSort = idx > 0 ? items[idx - 1].sort : null;
+    const nextSort = idx >= 0 ? items[idx].sort : null;
+    sort = prevSort != null && nextSort != null ? (prevSort + nextSort) / 2
+      : nextSort != null ? nextSort - 1000 : (prevSort ?? 0) + 1000;
+  } else {
+    sort = (items.length ? items[items.length - 1].sort : 0) + 1000;
+  }
+  const cur = boardItemFor(sid);
+  try {
+    await api('/api/ops/board/item', {
+      method: 'POST',
+      body: { sightingId: sid, laneId, sort, eventAt: cur?.eventAt ?? null }
+    });
+    refetchOps();
+  } catch (e) { showToast(e.message || 'board update failed'); }
+}
+
+function boardCardModal(s) {
+  const canEdit = isInvestigator();
+  const item = boardItemFor(s.id);
+  const [slabel, sclass] = STATUS_PILL[s.status] || [s.status, 'pill-neutral'];
+  const evLocal = item?.eventAt ? new Date(item.eventAt - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+  return `
+    <p class="eyebrow">BOARD · ${esc(slabel.toUpperCase())}</p>
+    <h2 id="modal-title">${esc(s.public_title || 'Sighting report')}</h2>
+    <div class="review-detail">
+      <p><span class="pill ${sclass}">${slabel}</span> ${s.confidence ? ` · confidence: ${esc(s.confidence)}` : ''} ${s.observed_via ? ` · ${esc(s.observed_via === 'self' ? 'direct observation' : s.observed_via === 'other' ? 'secondhand' : 'found item')}` : ''}</p>
+      ${s.public_note ? `<p><b>Summary:</b> ${esc(s.public_note)}</p>` : ''}
+      <p><b>When:</b> ${esc(s.when_text || '—')} · <b>Area:</b> ${esc(s.area_text || '—')}${s.direction ? ` · <b>Direction:</b> ${esc(s.direction)}` : ''}</p>
+      <p><b>Zone:</b> ${esc(s.zone || '—')} · <b>Radius:</b> ${s.radius_m ? esc(s.radius_m) + ' m' : '—'} · <b>Source:</b> ${esc(s.source || '—')}</p>
+      ${s.lat != null && s.lng != null ? `<p><b>Coordinates:</b> ${esc(s.lat)}, ${esc(s.lng)}</p>` : ''}
+      ${canEdit ? `
+      <p><b>Full report:</b> ${esc(s.detail || '—')}</p>
+      ${s.contact ? `<p><b>Contact (restricted):</b> ${esc(s.contact)}</p>` : ''}
+      <p><b>Reporter:</b> ${esc(s.reporter_tag || 'anonymous')} · filed ${esc(fmtTime(s.created_at))} · reviewed ${esc(fmtTime(s.reviewed_at))}${s.reviewed_by_tag ? ' by ' + esc(s.reviewed_by_tag) : ''}</p>` : ''}
+    </div>
+    ${canEdit ? `
+    <div class="form-grid">
+      <label>Approximate event time<input type="datetime-local" id="board-event-at" value="${esc(evLocal)}" /><small>Used for distance/speed analysis between neighbors. Leave empty if unknown.</small></label>
+      <label>Lane<select id="board-lane-select">
+        <option value="">Unplaced (pool)</option>
+        ${boardLanes().map((l) => `<option value="${esc(l.id)}" ${item?.laneId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
+      </select></label>
+    </div>
+    <div class="modal-actions" style="justify-content:space-between">
+      <span>
+        ${s.status === 'pending' || s.status === 'escalated' ? `<button class="button button-secondary button-small" data-action="board-review" data-sid="${esc(s.id)}">Open in review queue</button>` : ''}
+        <button class="button button-danger button-small" data-action="board-unplace" data-sid="${esc(s.id)}">Remove from board</button>
+      </span>
+      <span>
+        <button class="button button-secondary" data-action="close-modal">Close</button>
+        <button class="button button-primary" data-action="board-save" data-sid="${esc(s.id)}">Save</button>
+      </span>
+    </div>` : `
+    <p class="panel-note">Verified public summary only — full report detail is shared with investigators privately.</p>
+    <div class="modal-actions"><button class="button button-primary" data-action="close-modal">Close</button></div>`}`;
+}
+
+async function boardSaveCard(sid) {
+  const cur = boardItemFor(sid) || {};
+  const laneSel = $('#board-lane-select');
+  const evInput = $('#board-event-at');
+  let eventAt = null;
+  if (evInput?.value) {
+    const t = new Date(evInput.value);
+    if (!isNaN(t)) eventAt = t.getTime();
+  }
+  const laneId = laneSel ? (laneSel.value || null) : (cur.laneId || null);
+  let sort = cur.sort;
+  if (sort == null) {
+    const laneItems = boardItems().filter((i) => (i.laneId || null) === laneId);
+    sort = laneItems.length ? Math.max(...laneItems.map((i) => i.sort || 0)) + 1000 : 1000;
+  }
+  try {
+    await api('/api/ops/board/item', {
+      method: 'POST',
+      body: { sightingId: sid, laneId, eventAt, sort }
+    });
+    showToast('Board updated');
+    closeModal();
+    refetchOps();
+  } catch (e) { showToast(e.message || 'save failed'); }
 }
 
 function renderTasks() {
@@ -2314,6 +2631,34 @@ document.addEventListener('click', (event) => {
       const s = findPending(el.dataset.id);
       if (s) openModal(reviewModal(s));
       else showToast('Report no longer in queue');
+      break;
+    }
+    case 'board-detail': {
+      const s = boardSightingById(el.dataset.sid);
+      if (s) { state.boardModalSid = s.id; openModal(boardCardModal(s)); }
+      break;
+    }
+    case 'board-save': boardSaveCard(el.dataset.sid || state.boardModalSid); break;
+    case 'board-unplace': {
+      const sid = el.dataset.sid || state.boardModalSid;
+      if (!sid) break;
+      api('/api/ops/board/item', { method: 'POST', body: { sightingId: sid, remove: true } })
+        .then(() => { showToast('Removed from board'); closeModal(); refetchOps(); })
+        .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
+    case 'board-review': {
+      const sid = el.dataset.sid || state.boardModalSid;
+      closeModal();
+      const s = findPending(sid);
+      if (s) { state.boardModalSid = null; openModal(reviewModal(s)); }
+      break;
+    }
+    case 'lane-delete': {
+      if (!confirm('Delete this lane? Reports in it move back to the unplaced pool.')) break;
+      api('/api/ops/board/lanes', { method: 'POST', body: { action: 'delete', id: el.dataset.id } })
+        .then(() => refetchOps())
+        .catch((e) => showToast(e.message || 'failed'));
       break;
     }
     case 'open-security': openModal(securityModal()); break;

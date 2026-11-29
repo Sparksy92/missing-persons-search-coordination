@@ -55,7 +55,9 @@ import {
   getAdminAccount, DATA_DIR, backupDatabase,
   addCasePhoto, getCasePhoto, listCasePhotos, deleteCasePhoto,
   currentCasePhotoForSlot, assignCasePhotoSlot, listCasePhotoSlots,
-  createRecoveryCode, findRecoveryCode, consumeRecoveryCode, listRecoveryCodes, deleteRecoveryCodes
+  createRecoveryCode, findRecoveryCode, consumeRecoveryCode, listRecoveryCodes, deleteRecoveryCodes,
+  ensureBoardLanes, listBoardLanes, listBoardItems, upsertBoardItem, deleteBoardItem,
+  createBoardLane, renameBoardLane, deleteBoardLane, reorderBoardLanes, listAllSightingsOps
 } from './lib/db.js';
 import {
   registrationOptions, authenticationOptions, verifyRegistration, verifyAuthentication,
@@ -422,6 +424,32 @@ function opsState(sess) {
     // the session tag's own submitted reports — lets a family member or
     // volunteer see whether their report is still awaiting review
     mySightings: listSightingsForReporter(sess.tag),
+    // investigation board — investigator+ gets lanes, placements, and the
+    // full sighting records (detail/contact/reporter); family gets nothing
+    // here and renders a read-only verified timeline from `sightings`.
+    board: isInvestigator(sess.tier) ? (() => {
+      ensureBoardLanes();
+      return {
+        lanes: listBoardLanes().map((l) => ({ id: l.id, name: l.name, sort: l.sort })),
+        items: listBoardItems().map((i) => ({
+          sightingId: i.sighting_id, laneId: i.lane_id,
+          eventAt: i.event_at, sort: i.sort
+        })),
+        sightings: listAllSightingsOps().map((s) => ({
+          id: s.id, created_at: s.created_at, source: s.source, status: s.status,
+          public_title: s.public_title, public_note: s.public_note,
+          detail: s.detail, when_text: s.when_text, area_text: s.area_text,
+          direction: s.direction, contact: s.contact, reporter_tag: s.reporter_tag,
+          confidence: s.confidence, observed_via: s.observed_via,
+          lat: s.lat, lng: s.lng, radius_m: s.radius_m, zone: s.zone,
+          reviewed_at: s.reviewed_at, accidental: s.accidental
+        }))
+      };
+    })() : null,
+    sessions: isAdmin ? listSessions().map((s) => ({
+      id: s.id, tier: s.tier, tag: s.tag, createdAt: s.created_at,
+      expiresAt: s.expires_at, lastSeen: s.last_seen, ip: s.ip, userAgent: s.user_agent
+    })) : [],
     sessions: isAdmin ? listSessions().map((s) => ({
       id: s.id, tier: s.tier, tag: s.tag, createdAt: s.created_at,
       expiresAt: s.expires_at, lastSeen: s.last_seen, ip: s.ip, userAgent: s.user_agent
@@ -1586,6 +1614,61 @@ async function handleCaseDetailsSave(req, res, sess) {
   sendJSON(res, 200, { ok: true, caseDetails: next });
 }
 
+async function handleBoardItem(req, res, sess) {
+  if (!isInvestigator(sess.tier)) return sendError(res, 403, 'investigator access required');
+  const body = await readBody(req);
+  const sightingId = str(body.sightingId, 64);
+  if (!sightingId || !getSighting(sightingId)) return sendError(res, 404, 'unknown sighting');
+  if (body.remove) {
+    deleteBoardItem(sightingId);
+    auditReq(req, sess, 'board.item.remove', 'sighting', sightingId, {});
+  } else {
+    const laneId = body.laneId == null ? null : str(body.laneId, 64);
+    if (laneId && !listBoardLanes().some((l) => l.id === laneId)) return sendError(res, 400, 'unknown lane');
+    const eventAt = body.eventAt == null || body.eventAt === '' ? null
+      : (Number.isFinite(Number(body.eventAt)) ? Math.round(Number(body.eventAt)) : null);
+    const sort = Number.isFinite(Number(body.sort)) ? Number(body.sort) : null;
+    upsertBoardItem(sightingId, { laneId, eventAt, sort }, sess.tag);
+    auditReq(req, sess, 'board.item', 'sighting', sightingId, { laneId, eventAt });
+  }
+  hub.broadcast('ops-investigators', 'board.changed', { ts: now() });
+  sendJSON(res, 200, { ok: true });
+}
+
+async function handleBoardLanes(req, res, sess) {
+  if (!isInvestigator(sess.tier)) return sendError(res, 403, 'investigator access required');
+  const body = await readBody(req);
+  const action = str(body.action, 20);
+  let detail = {};
+  if (action === 'create') {
+    const name = str(body.name, 60);
+    if (!name) return sendError(res, 400, 'lane name required');
+    const lanes = listBoardLanes();
+    createBoardLane(name, (lanes.length ? Math.max(...lanes.map((l) => l.sort)) : 0) + 1000);
+    detail = { name };
+  } else if (action === 'rename') {
+    const id = str(body.id, 64), name = str(body.name, 60);
+    if (!id || !name) return sendError(res, 400, 'id and name required');
+    if (!renameBoardLane(id, name)) return sendError(res, 404, 'unknown lane');
+    detail = { id, name };
+  } else if (action === 'delete') {
+    const id = str(body.id, 64);
+    if (!id) return sendError(res, 400, 'id required');
+    deleteBoardLane(id);
+    detail = { id };
+  } else if (action === 'reorder') {
+    const order = Array.isArray(body.order) ? body.order.map((x) => str(x, 64)).filter(Boolean) : [];
+    if (!order.length) return sendError(res, 400, 'order required');
+    reorderBoardLanes(order);
+    detail = { count: order.length };
+  } else {
+    return sendError(res, 400, 'unknown action');
+  }
+  auditReq(req, sess, `board.lane.${action}`, 'board', 'lanes', detail);
+  hub.broadcast('ops-investigators', 'board.changed', { ts: now() });
+  sendJSON(res, 200, { ok: true });
+}
+
 async function handleAuditList(req, res, sess) {
   if (sess.tier !== 'admin') return sendError(res, 403, 'admin only');
   const rows = db.prepare('SELECT * FROM audit_events ORDER BY ts DESC LIMIT 150').all();
@@ -2049,6 +2132,12 @@ const server = createServer(async (req, res) => {
       }
       if (pathname === '/api/admin/case-details' && method === 'POST') {
         return await handleCaseDetailsSave(req, res, sess);
+      }
+      if (pathname === '/api/ops/board/item' && method === 'POST') {
+        return await handleBoardItem(req, res, sess);
+      }
+      if (pathname === '/api/ops/board/lanes' && method === 'POST') {
+        return await handleBoardLanes(req, res, sess);
       }
       if (pathname === '/api/ops/audit' && method === 'GET') {
         return await handleAuditList(req, res, sess);

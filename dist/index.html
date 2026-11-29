@@ -160,7 +160,8 @@
           <nav class="view-nav" id="view-nav" aria-label="Dashboard sections">
             <button type="button" class="view-tab active" data-view="overview">Overview</button>
             <button type="button" class="view-tab" data-view="sightings">Sightings</button>
-            <button type="button" class="view-tab" data-view="tasks" data-min-tier="investigator" hidden>Tasks</button>
+            <button type="button" class="view-tab" data-view="board">Board</button>
+<button type="button" class="view-tab" data-view="tasks" data-min-tier="investigator" hidden>Tasks</button>
             <button type="button" class="view-tab" data-view="chat">Chat</button>
             <button type="button" class="view-tab" data-view="photos" data-min-tier="investigator" hidden>Photos</button>
             <button type="button" class="view-tab" data-view="access" data-min-tier="investigator" hidden>Access</button>
@@ -250,6 +251,25 @@
                     <div><p class="eyebrow">REVIEW QUEUE</p><h3>Reports awaiting review <span class="pill pill-amber" id="pending-count">0</span></h3></div>
                   </div>
                   <div id="review-list" class="review-list"></div>
+                </div>
+              </div>
+            </div>
+
+          <div class="view" data-view="board" hidden>
+              <div class="list-panel board-panel">
+                <div class="list-panel-head">
+                  <div><p class="eyebrow">INVESTIGATION BOARD</p><h3>Timeline &amp; pattern board</h3></div>
+                  <span class="pill pill-neutral" id="board-mode-pill">read-only</span>
+                </div>
+                <p class="panel-note" id="board-hint">Verified reports in time order. Investigators can arrange reports into lanes and set approximate event times.</p>
+                <div id="board-analysis" class="board-analysis"></div>
+                <div id="board-canvas" class="board-canvas"></div>
+                <div id="board-pool-wrap" class="board-pool-wrap" hidden>
+                  <p class="eyebrow">UNPLACED REPORTS — drag onto a lane</p>
+                  <div id="board-pool" class="board-pool"></div>
+                </div>
+                <div class="board-toolbar" id="board-toolbar">
+                  <button type="button" class="button button-secondary button-small" id="board-add-lane">+ Add lane</button>
                 </div>
               </div>
             </div>
