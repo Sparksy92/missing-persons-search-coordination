@@ -212,7 +212,7 @@ function renderViewBadges() {
     }
     if (isInvestigator() && state.view !== 'board' && state.ops?.board) {
       const placed = new Set((state.ops.board.items || []).filter((i) => i.laneId).map((i) => i.sightingId));
-      counts.board = (state.ops.board.sightings || []).filter((s) => !placed.has(s.id)).length;
+      counts.board = (state.ops.board.sightings || []).filter((s) => !s.hidden && !placed.has(s.id) && !DISMISSED_STATUS.has(s.status)).length;
     }
   }
   $$('#view-nav .view-tab').forEach((tab) => {
