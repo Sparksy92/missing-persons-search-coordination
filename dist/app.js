@@ -140,7 +140,7 @@ function showView(name) {
   window.scrollTo({ top: 0 });
   renderViewBadges();
   if (name === 'overview' && state.map) setTimeout(() => state.map.invalidateSize(), 150);
-  if (name === 'map' && state.investMap) setTimeout(() => state.investMap.invalidateSize(), 150);
+  if (name === 'investmap' && state.investMap) setTimeout(() => state.investMap.invalidateSize(), 150);
 }
 
 function navigate(view) {
