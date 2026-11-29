@@ -723,8 +723,30 @@ document.addEventListener('drop', (event) => {
   const sid = boardDragSid;
   boardDragSid = null;
   const laneId = zone.dataset.laneDrop || null;
-  const beforeCard = event.target.closest?.('.board-card');
-  const beforeSid = beforeCard && beforeCard.dataset.sid !== sid ? beforeCard.dataset.sid : null;
+  // insertion point: card under cursor → nearest card center → keep slot
+  // before the dragged card's next sibling (avoids jump-to-end on self-drops)
+  let beforeSid = null;
+  const under = event.target.closest?.('.board-card');
+  if (under && under.dataset.sid !== sid) {
+    beforeSid = under.dataset.sid;
+  } else {
+    let bestD = 90, bestC = null;
+    for (const c of zone.querySelectorAll('.board-card')) {
+      if (c.dataset.sid === sid) continue;
+      const r = c.getBoundingClientRect();
+      const d = Math.hypot(r.left + r.width / 2 - event.clientX, r.top + r.height / 2 - event.clientY);
+      if (d < bestD) { bestD = d; bestC = c; }
+    }
+    if (bestC) beforeSid = bestC.dataset.sid;
+    else {
+      const dragEl = document.querySelector(`.board-card[data-sid="${CSS.escape(sid)}"]`);
+      if (dragEl && zone.contains(dragEl)) {
+        let n = dragEl.nextElementSibling;
+        while (n && !n.classList.contains('board-card')) n = n.nextElementSibling;
+        if (n) beforeSid = n.dataset.sid;
+      }
+    }
+  }
   boardDropItem(sid, laneId, beforeSid).catch((e) => showToast(e.message || 'board update failed'));
 });
 
@@ -1038,6 +1060,8 @@ const STATUS_PILL = {
   escalated: ['Escalated', 'pill-amber'], rejected: ['Rejected', 'pill-neutral'],
   accidental: ['Accidental', 'pill-neutral']
 };
+const DISMISSED_STATUS = new Set(['rejected', 'accidental']);
+const fmtDay = (ts) => new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 function boardCardHtml(s, distToNext) {
   const [slabel, sclass] = STATUS_PILL[s.status] || [s.status, 'pill-neutral'];
@@ -1073,6 +1097,7 @@ function renderBoard() {
   if (!canvas) return;
   const canEdit = isInvestigator();
   const sightings = boardSightings();
+  const visible = sightings.filter((s) => !s.hidden);
   const pill = $('#board-mode-pill');
   const hint = $('#board-hint');
   const toolbar = $('#board-toolbar');
@@ -1088,12 +1113,12 @@ function renderBoard() {
     const chips = [];
     if (canEdit) {
       const byStatus = {};
-      for (const s of sightings) byStatus[s.status] = (byStatus[s.status] || 0) + 1;
-      chips.push(`<span class="board-chip">${sightings.length} reports</span>`);
+      for (const s of visible) byStatus[s.status] = (byStatus[s.status] || 0) + 1;
+      chips.push(`<span class="board-chip">${visible.length} reports</span>`);
       for (const [st, n] of Object.entries(byStatus)) chips.push(`<span class="board-chip">${n} ${esc(st)}</span>`);
       // frequent areas
       const areas = {};
-      for (const s of sightings) {
+      for (const s of visible) {
         const a = s.area_text || s.zone || s.public_title || 'unknown';
         areas[a] = (areas[a] || 0) + 1;
       }
@@ -1125,18 +1150,21 @@ function renderBoard() {
     return;
   }
 
-  // ---- investigator board: lanes + pool ----
+  // ---- investigator board: lanes + pool + hidden ----
   const lanes = boardLanes();
   // "placed" = has a board item assigned to a real lane; lane-less items
   // and sightings with no item row both live in the unplaced pool
   const placed = new Set(boardItems().filter((i) => i.laneId).map((i) => i.sightingId));
-  const pool = sightings.filter((s) => !placed.has(s.id));
+  const showDismissed = !!state.boardShowDismissed;
+  const poolAll = visible.filter((s) => !placed.has(s.id));
+  const pool = poolAll.filter((s) => showDismissed || !DISMISSED_STATUS.has(s.status));
+  const dismissedCount = poolAll.length - pool.length;
 
   const laneEl = (lane) => {
     const sec = document.createElement('section');
     sec.className = 'board-lane';
     sec.dataset.lane = lane.id;
-    const chain = boardLaneChain(lane.id, sightings);
+    const chain = boardLaneChain(lane.id, visible);
     const cardsHtml = chain.map(({ s }, i) => {
       const nxt = chain[i + 1]?.s;
       const d = (nxt && s.lat != null && s.lng != null && nxt.lat != null && nxt.lng != null)
@@ -1151,24 +1179,65 @@ function renderBoard() {
       return boardCardHtml(s, null).replace('</article>', '') +
         (d != null ? `<span class="board-link">${esc(fmtDist(d))}${mode}</span>` : '') + '</article>';
     }).join('');
+    // lane rollup: report count, total path distance, event-time span
+    let totalM = 0, tMin = null, tMax = null;
+    for (let i = 0; i < chain.length; i++) {
+      const s = chain[i].s, it = boardItemFor(s.id);
+      if (it?.eventAt) { tMin = tMin == null ? it.eventAt : Math.min(tMin, it.eventAt); tMax = tMax == null ? it.eventAt : Math.max(tMax, it.eventAt); }
+      const nxt = chain[i + 1]?.s;
+      if (nxt && s.lat != null && s.lng != null && nxt.lat != null && nxt.lng != null) totalM += haversineM(s.lat, s.lng, nxt.lat, nxt.lng);
+    }
+    const sub = [
+      chain.length ? `${chain.length} report${chain.length === 1 ? '' : 's'}` : 'empty',
+      totalM ? `${fmtDist(totalM)} path` : null,
+      tMin != null ? `${fmtDay(tMin)} → ${fmtDay(tMax)}` : null
+    ].filter(Boolean).join(' · ');
     sec.innerHTML = `
       <header class="board-lane-head">
         <input class="board-lane-name" value="${esc(lane.name)}" maxlength="60" data-lane-id="${esc(lane.id)}" />
         <span class="pill pill-neutral">${chain.length}</span>
         <button type="button" class="icon-button board-lane-del" data-action="lane-delete" data-id="${esc(lane.id)}" title="Delete lane">×</button>
       </header>
+      <p class="board-lane-sub">${esc(sub)}</p>
       <div class="board-cards" data-lane-drop="${esc(lane.id)}">${cardsHtml || '<p class="panel-note board-empty">drop reports here</p>'}</div>`;
     return sec;
   };
 
   for (const lane of lanes) canvas.appendChild(laneEl(lane));
 
-  // unplaced pool
+  // unplaced pool — dismissed statuses (rejected/accidental) hidden by default
   const poolWrap = $('#board-pool-wrap');
   if (poolWrap) {
-    poolWrap.hidden = !pool.length;
+    poolWrap.hidden = !pool.length && !dismissedCount;
+    const dg = $('#board-show-dismissed');
+    if (dg) {
+      dg.checked = showDismissed;
+      if (!dg.dataset.wired) {
+        dg.dataset.wired = '1';
+        dg.addEventListener('change', () => { state.boardShowDismissed = dg.checked; renderBoard(); });
+      }
+      const cnt = dg.parentElement?.querySelector('.board-dismissed-n');
+      if (cnt) cnt.textContent = dismissedCount ? ` (${dismissedCount})` : '';
+    }
     const poolEl = $('#board-pool');
-    if (poolEl) poolEl.innerHTML = pool.map((s) => boardCardHtml(s, null)).join('');
+    if (poolEl) poolEl.innerHTML = pool.map((s) => boardCardHtml(s, null)).join('')
+      || '<p class="panel-note board-empty">nothing unplaced</p>';
+  }
+
+  // hidden reports — removed from the board entirely, restorable
+  const hiddenWrap = $('#board-hidden-wrap');
+  if (hiddenWrap) {
+    const hidden = sightings.filter((s) => s.hidden);
+    hiddenWrap.hidden = !hidden.length;
+    const hiddenEl = $('#board-hidden');
+    if (hiddenEl) hiddenEl.innerHTML = hidden.map((s) => {
+      const [sl] = STATUS_PILL[s.status] || [s.status];
+      return `<div class="session-row">
+        <div><strong>${esc(s.public_title || s.area_text || 'Report')}</strong>
+        <small>${esc(sl)} · ${esc(s.when_text || '—')} · ${esc(s.area_text || '—')}</small></div>
+        <button class="button button-small button-secondary" data-action="board-unhide" data-sid="${esc(s.id)}">Restore</button>
+      </div>`;
+    }).join('');
   }
 
   const addBtn = $('#board-add-lane');
@@ -1237,7 +1306,10 @@ function boardCardModal(s) {
     <div class="modal-actions" style="justify-content:space-between">
       <span>
         ${s.status === 'pending' || s.status === 'escalated' ? `<button class="button button-secondary button-small" data-action="board-review" data-sid="${esc(s.id)}">Open in review queue</button>` : ''}
-        <button class="button button-danger button-small" data-action="board-unplace" data-sid="${esc(s.id)}">Remove from board</button>
+        ${item?.laneId ? `<button class="button button-secondary button-small" data-action="board-unplace" data-sid="${esc(s.id)}">Unplace</button>` : ''}
+        ${s.hidden
+          ? `<button class="button button-secondary button-small" data-action="board-unhide" data-sid="${esc(s.id)}">Restore to board</button>`
+          : `<button class="button button-danger button-small" data-action="board-hide" data-sid="${esc(s.id)}">Hide from board</button>`}
       </span>
       <span>
         <button class="button button-secondary" data-action="close-modal">Close</button>
@@ -1385,6 +1457,7 @@ function renderAccessPanel() {
     <div class="session-row">
       <div><strong>${esc(c.id.slice(0, 8))}</strong><small>created by ${esc(c.createdByTag || 'admin')} · expires ${esc(fmtTime(c.expiresAt))}${c.usedBy ? ` · used by ${esc(c.usedBy.slice(0, 8))}` : expired ? ' · expired unused' : ' · unused'}</small></div>
       <span class="pill ${pill}">${status}</span>
+      ${status !== 'ACTIVE' ? `<button class="button button-small button-quiet" data-action="enroll-code-delete" data-id="${esc(c.id)}">Remove</button>` : ''}
     </div>`;
   }).join('');
 
@@ -2643,7 +2716,30 @@ document.addEventListener('click', (event) => {
       const sid = el.dataset.sid || state.boardModalSid;
       if (!sid) break;
       api('/api/ops/board/item', { method: 'POST', body: { sightingId: sid, remove: true } })
-        .then(() => { showToast('Removed from board'); closeModal(); refetchOps(); })
+        .then(() => { showToast('Moved to unplaced pool'); closeModal(); refetchOps(); })
+        .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
+    case 'board-hide': {
+      const sid = el.dataset.sid || state.boardModalSid;
+      if (!sid) break;
+      api('/api/ops/board/item', { method: 'POST', body: { sightingId: sid, hide: true } })
+        .then(() => { showToast('Hidden from board'); closeModal(); refetchOps(); })
+        .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
+    case 'board-unhide': {
+      const sid = el.dataset.sid || state.boardModalSid;
+      if (!sid) break;
+      api('/api/ops/board/item', { method: 'POST', body: { sightingId: sid, unhide: true } })
+        .then(() => { showToast('Restored to board'); closeModal(); refetchOps(); })
+        .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
+    case 'enroll-code-delete': {
+      if (!confirm('Delete this enrollment code?')) break;
+      api('/api/admin/enrollment-codes', { method: 'POST', body: { action: 'delete', id: el.dataset.id } })
+        .then(() => refetchOps())
         .catch((e) => showToast(e.message || 'failed'));
       break;
     }

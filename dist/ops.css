@@ -514,3 +514,15 @@ html, body { overflow-x: clip; }
 @media (max-width: 720px) {
   .board-card { flex: 1 1 100%; max-width: none; }
 }
+
+/* board polish — hidden reports, dismissed toggle, lane rollups */
+.board-pool-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.board-pool-head .eyebrow { margin: 0; }
+.board-pool-toggle { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.board-lane-sub { margin: -4px 0 8px; font-size: 11px; color: var(--muted); font-weight: 600; }
+.board-hidden-wrap { margin-top: 14px; }
+.board-hidden-wrap .eyebrow { margin-bottom: 6px; }
+.board-hidden .session-row { border-bottom: 1px solid var(--line); }
+.board-hidden .session-row:last-child { border-bottom: 0; }
+.board-card .board-link { display: inline-block; margin-top: 6px; }
+.board-card header strong { overflow-wrap: anywhere; min-width: 0; }

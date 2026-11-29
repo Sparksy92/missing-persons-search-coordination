@@ -57,7 +57,8 @@ import {
   currentCasePhotoForSlot, assignCasePhotoSlot, listCasePhotoSlots,
   createRecoveryCode, findRecoveryCode, consumeRecoveryCode, listRecoveryCodes, deleteRecoveryCodes,
   ensureBoardLanes, listBoardLanes, listBoardItems, upsertBoardItem, deleteBoardItem,
-  createBoardLane, renameBoardLane, deleteBoardLane, reorderBoardLanes, listAllSightingsOps
+  createBoardLane, renameBoardLane, deleteBoardLane, reorderBoardLanes, listAllSightingsOps,
+  setSightingBoardHidden, deleteEnrollmentCode
 } from './lib/db.js';
 import {
   registrationOptions, authenticationOptions, verifyRegistration, verifyAuthentication,
@@ -442,7 +443,8 @@ function opsState(sess) {
           direction: s.direction, contact: s.contact, reporter_tag: s.reporter_tag,
           confidence: s.confidence, observed_via: s.observed_via,
           lat: s.lat, lng: s.lng, radius_m: s.radius_m, zone: s.zone,
-          reviewed_at: s.reviewed_at, accidental: s.accidental
+          reviewed_at: s.reviewed_at, accidental: s.accidental,
+          hidden: !!s.board_hidden
         }))
       };
     })() : null,
@@ -725,6 +727,14 @@ async function handleInvestigatorDecision(req, res, sess) {
 
 async function handleEnrollmentCodeCreate(req, res, sess) {
   if (sess.tier !== 'admin') return sendError(res, 403, 'admin only');
+  const body = await readBody(req);
+  if (body.action === 'delete') {
+    const id = str(body.id, 64);
+    if (!id || !deleteEnrollmentCode(id)) return sendError(res, 404, 'unknown code');
+    auditReq(req, sess, 'investigator.enrollment-code.delete', 'investigator', id, {});
+    hub.broadcast('ops-investigators', 'users.changed', { ts: now() });
+    return sendJSON(res, 200, { ok: true });
+  }
   const raw = randomBytes(8).toString('hex').toUpperCase();
   const code = `INV-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}`;
   const expiresAt = now() + 72 * 3600 * 1000;
@@ -1619,7 +1629,14 @@ async function handleBoardItem(req, res, sess) {
   const body = await readBody(req);
   const sightingId = str(body.sightingId, 64);
   if (!sightingId || !getSighting(sightingId)) return sendError(res, 404, 'unknown sighting');
-  if (body.remove) {
+  if (body.hide === true || body.hide === 'true' || body.hide === 1) {
+    setSightingBoardHidden(sightingId, 1);
+    deleteBoardItem(sightingId);
+    auditReq(req, sess, 'board.item.hide', 'sighting', sightingId, {});
+  } else if (body.unhide === true || body.unhide === 'true' || body.unhide === 1) {
+    setSightingBoardHidden(sightingId, 0);
+    auditReq(req, sess, 'board.item.unhide', 'sighting', sightingId, {});
+  } else if (body.remove) {
     deleteBoardItem(sightingId);
     auditReq(req, sess, 'board.item.remove', 'sighting', sightingId, {});
   } else {

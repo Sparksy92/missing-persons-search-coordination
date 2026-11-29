@@ -265,11 +265,18 @@
                 <div id="board-analysis" class="board-analysis"></div>
                 <div id="board-canvas" class="board-canvas"></div>
                 <div id="board-pool-wrap" class="board-pool-wrap" hidden>
-                  <p class="eyebrow">UNPLACED REPORTS — drag onto a lane</p>
+                  <div class="board-pool-head">
+                    <p class="eyebrow">UNPLACED REPORTS — drag onto a lane</p>
+                    <label class="board-pool-toggle"><input type="checkbox" id="board-show-dismissed" /> show rejected/accidental<span class="board-dismissed-n"></span></label>
+                  </div>
                   <div id="board-pool" class="board-pool"></div>
                 </div>
                 <div class="board-toolbar" id="board-toolbar">
                   <button type="button" class="button button-secondary button-small" id="board-add-lane">+ Add lane</button>
+                </div>
+                <div id="board-hidden-wrap" class="board-hidden-wrap" hidden>
+                  <p class="eyebrow">HIDDEN REPORTS — off the board</p>
+                  <div id="board-hidden"></div>
                 </div>
               </div>
             </div>
