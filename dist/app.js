@@ -1063,16 +1063,67 @@ const STATUS_PILL = {
 const DISMISSED_STATUS = new Set(['rejected', 'accidental']);
 const fmtDay = (ts) => new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
+const MATCH_TAG = {
+  match: ['CONFIRMED', 'pill-green'],
+  other: ['OTHER PERSON', 'pill-match-other']
+};
+const MATCH_LABEL = { unknown: 'Unclear', match: 'Missing person', other: 'Different person' };
+
+// board filter chips — '' | 'match' | 'other' | 'pending'
+function boardPassFilter(s, f) {
+  const flt = f === undefined ? (state.boardFilter || '') : f;
+  if (!flt) return true;
+  if (flt === 'match') return s.match_state === 'match';
+  if (flt === 'other') return s.match_state === 'other';
+  if (flt === 'pending') return s.status === 'pending' || s.status === 'escalated';
+  return true;
+}
+
+function fmtDur(ms) {
+  const h = ms / 3600000;
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))}m`;
+  if (h < 48) return `${Math.round(h)}h`;
+  return `${(h / 24).toFixed(1)}d`;
+}
+
+// chronological flow strip — cards left→right with distance/time connectors
+function renderBoardTimeline(feed) {
+  const wrap = $('#board-timeline-wrap');
+  const el = $('#board-timeline');
+  if (!wrap || !el) return;
+  const items = feed
+    .map((s) => ({ s, t: boardItemFor(s.id)?.eventAt || s.reviewed_at || s.created_at || 0 }))
+    .filter((x) => x.t)
+    .sort((a, b) => a.t - b.t);
+  wrap.hidden = items.length < 2;
+  if (items.length < 2) { el.innerHTML = ''; return; }
+  el.innerHTML = items.map(({ s, t }, i) => {
+    const nxt = items[i + 1];
+    let link = '';
+    if (nxt) {
+      const d = (s.lat != null && s.lng != null && nxt.s.lat != null && nxt.s.lng != null)
+        ? haversineM(s.lat, s.lng, nxt.s.lat, nxt.s.lng) : null;
+      const dt = nxt.t > t ? ` · ${esc(fmtDur(nxt.t - t))}` : '';
+      link = `<span class="board-tl-link">→${d != null ? ' ' + esc(fmtDist(d)) : ''}${dt}</span>`;
+    }
+    return boardCardHtml(s, null) + link;
+  }).join('');
+}
+
 function boardCardHtml(s, distToNext) {
   const [slabel, sclass] = STATUS_PILL[s.status] || [s.status, 'pill-neutral'];
+  const [mlabel, mclass] = MATCH_TAG[s.match_state] || [];
   const item = boardItemFor(s.id);
   const ev = item?.eventAt ? fmtTime(item.eventAt) : '';
+  const thumb = (s.media || []).find((m) => (m.mime || '').startsWith('image/'));
   return `
-    <article class="board-card st-${esc(s.status)}" draggable="${isInvestigator() ? 'true' : 'false'}" data-sid="${esc(s.id)}" data-action="board-detail">
+    <article class="board-card st-${esc(s.status)}${s.match_state === 'other' ? ' mc-other' : ''}" draggable="${isInvestigator() ? 'true' : 'false'}" data-sid="${esc(s.id)}" data-action="board-detail">
+      ${thumb ? `<img class="board-card-img" src="/api/ops/media/${esc(thumb.id)}" alt="" loading="lazy" />` : ''}
       <header><strong>${esc(s.public_title || s.area_text || 'Report')}</strong><span class="pill ${sclass}">${slabel}</span></header>
       <small class="board-card-when">${esc(s.when_text || fmtTime(s.reviewed_at || s.created_at))}</small>
       <small class="board-card-area">${esc(s.area_text || s.zone || 'area unknown')}${s.direction ? ' · ' + esc(s.direction) : ''}</small>
       <div class="board-card-meta">
+        ${mlabel ? `<span class="pill ${mclass}">${mlabel}</span>` : ''}
         ${s.confidence ? `<span class="pill pill-neutral">${esc(s.confidence)}</span>` : ''}
         ${ev ? `<span class="board-event">🕒 ${esc(ev)}</span>` : ''}
         ${distToNext != null ? `<span class="board-dist">⇄ ${esc(fmtDist(distToNext))}</span>` : ''}
@@ -1130,6 +1181,25 @@ function renderBoard() {
     analysis.innerHTML = chips.join('');
   }
 
+  // ---- filter chips (investigator+) ----
+  const filters = $('#board-filters');
+  if (filters) {
+    filters.hidden = !canEdit;
+    if (canEdit) {
+      const defs = [['', 'All'], ['match', 'Confirmed him'], ['other', 'Different person'], ['pending', 'Awaiting review']];
+      filters.innerHTML = defs.map(([v, l]) => {
+        const n = v ? visible.filter((s) => boardPassFilter(s, v)).length : visible.length;
+        return `<button type="button" class="board-filter${(state.boardFilter || '') === v ? ' active' : ''}" data-action="board-filter" data-f="${v}">${l} · ${n}</button>`;
+      }).join('');
+    }
+  }
+
+  // ---- timeline strip (both tiers; 'other' excluded unless filtered to) ----
+  const tlFeed = canEdit
+    ? visible.filter((s) => boardPassFilter(s) && (s.match_state !== 'other' || state.boardFilter === 'other'))
+    : sightings.filter(boardPassFilter);
+  renderBoardTimeline(tlFeed);
+
   canvas.innerHTML = '';
 
   if (!canEdit) {
@@ -1156,7 +1226,8 @@ function renderBoard() {
   // and sightings with no item row both live in the unplaced pool
   const placed = new Set(boardItems().filter((i) => i.laneId).map((i) => i.sightingId));
   const showDismissed = !!state.boardShowDismissed;
-  const poolAll = visible.filter((s) => !placed.has(s.id));
+  const filtered = visible.filter((s) => boardPassFilter(s));
+  const poolAll = filtered.filter((s) => !placed.has(s.id));
   const pool = poolAll.filter((s) => showDismissed || !DISMISSED_STATUS.has(s.status));
   const dismissedCount = poolAll.length - pool.length;
 
@@ -1164,7 +1235,7 @@ function renderBoard() {
     const sec = document.createElement('section');
     sec.className = 'board-lane';
     sec.dataset.lane = lane.id;
-    const chain = boardLaneChain(lane.id, visible);
+    const chain = boardLaneChain(lane.id, filtered);
     const cardsHtml = chain.map(({ s }, i) => {
       const nxt = chain[i + 1]?.s;
       const d = (nxt && s.lat != null && s.lng != null && nxt.lat != null && nxt.lng != null)
@@ -1294,8 +1365,18 @@ function boardCardModal(s) {
       <p><b>Full report:</b> ${esc(s.detail || '—')}</p>
       ${s.contact ? `<p><b>Contact (restricted):</b> ${esc(s.contact)}</p>` : ''}
       <p><b>Reporter:</b> ${esc(s.reporter_tag || 'anonymous')} · filed ${esc(fmtTime(s.created_at))} · reviewed ${esc(fmtTime(s.reviewed_at))}${s.reviewed_by_tag ? ' by ' + esc(s.reviewed_by_tag) : ''}</p>` : ''}
+      ${(s.media || []).length ? `<div class="board-modal-media">${s.media.map((m) => `<a href="/api/ops/media/${esc(m.id)}" target="_blank" rel="noopener"><img src="/api/ops/media/${esc(m.id)}" alt="report photo" loading="lazy" /></a>`).join('')}</div>` : ''}
     </div>
     ${canEdit ? `
+    <div class="match-block">
+      <p class="eyebrow">IDENTITY — is this the missing person?</p>
+      <p class="panel-note" style="margin:0 0 8px">Current: <strong>${esc(MATCH_LABEL[s.match_state] || 'Unclear')}</strong>${s.match_state === 'other' ? ' — stays off the public feed, kept on the board for pattern analysis' : ''}</p>
+      <div class="match-actions">
+        <button type="button" class="button button-small ${s.match_state === 'match' ? 'button-primary' : 'button-secondary'}" data-action="sighting-match" data-sid="${esc(s.id)}" data-match="match">✓ Missing person</button>
+        <button type="button" class="button button-small ${s.match_state === 'other' ? 'button-primary' : 'button-secondary'}" data-action="sighting-match" data-sid="${esc(s.id)}" data-match="other">✗ Different person</button>
+        <button type="button" class="button button-small ${!s.match_state || s.match_state === 'unknown' ? 'button-primary' : 'button-secondary'}" data-action="sighting-match" data-sid="${esc(s.id)}" data-match="unknown">? Unclear</button>
+      </div>
+    </div>
     <div class="form-grid">
       <label>Approximate event time<input type="datetime-local" id="board-event-at" value="${esc(evLocal)}" /><small>Used for distance/speed analysis between neighbors. Leave empty if unknown.</small></label>
       <label>Lane<select id="board-lane-select">
@@ -2265,6 +2346,11 @@ function reviewModal(sighting) {
         <label>When it happened<input name="whenText" maxlength="80" value="${esc(sighting.when_text || '')}" placeholder="e.g. 4 days ago, morning" /></label>
         <label>Broad area<input name="areaText" maxlength="120" value="${esc(sighting.area_text || '')}" placeholder="e.g. North of the rail bridge" /></label>
         <label>Direction of travel<input name="direction" maxlength="80" value="${esc(sighting.direction || '')}" placeholder="e.g. heading east on foot" /></label>
+        <label>Subject identity<select name="matchState">
+          <option value="unknown" ${sighting.match_state !== 'match' && sighting.match_state !== 'other' ? 'selected' : ''}>Unclear — needs more info</option>
+          <option value="match" ${sighting.match_state === 'match' ? 'selected' : ''}>Confirmed — the missing person</option>
+          <option value="other" ${sighting.match_state === 'other' ? 'selected' : ''}>Different person — lookalike / someone else</option>
+        </select><small>"Different person" keeps the report on the board but off the public feed.</small></label>
       </div>
       <label>Zone label<input name="zone" maxlength="40" value="${esc(sighting.zone || '')}" placeholder="e.g. Zone B" /></label>
       <div class="pin-picker">
@@ -2320,7 +2406,8 @@ async function submitReview(action) {
     radiusM: Number(fd.get('radiusM')),
     whenText: fd.get('whenText'),
     areaText: fd.get('areaText'),
-    direction: fd.get('direction')
+    direction: fd.get('direction'),
+    matchState: fd.get('matchState') || 'unknown'
   };
   try {
     await api(`/api/ops/sightings/${state.reviewTarget}/review`, { method: 'POST', body });
@@ -2734,6 +2821,20 @@ document.addEventListener('click', (event) => {
       api('/api/ops/board/item', { method: 'POST', body: { sightingId: sid, unhide: true } })
         .then(() => { showToast('Restored to board'); closeModal(); refetchOps(); })
         .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
+    case 'sighting-match': {
+      const sid = el.dataset.sid || state.boardModalSid;
+      const match = el.dataset.match;
+      if (!sid || !match) break;
+      api('/api/ops/sightings/match', { method: 'POST', body: { id: sid, match } })
+        .then(() => { showToast(`Marked: ${MATCH_LABEL[match] || match}`); closeModal(); refetchOps(); })
+        .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
+    case 'board-filter': {
+      state.boardFilter = el.dataset.f || '';
+      renderBoard();
       break;
     }
     case 'enroll-code-delete': {

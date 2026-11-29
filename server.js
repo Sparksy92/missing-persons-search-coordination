@@ -58,7 +58,7 @@ import {
   createRecoveryCode, findRecoveryCode, consumeRecoveryCode, listRecoveryCodes, deleteRecoveryCodes,
   ensureBoardLanes, listBoardLanes, listBoardItems, upsertBoardItem, deleteBoardItem,
   createBoardLane, renameBoardLane, deleteBoardLane, reorderBoardLanes, listAllSightingsOps,
-  setSightingBoardHidden, deleteEnrollmentCode
+  setSightingBoardHidden, setSightingMatch, deleteEnrollmentCode
 } from './lib/db.js';
 import {
   registrationOptions, authenticationOptions, verifyRegistration, verifyAuthentication,
@@ -444,7 +444,9 @@ function opsState(sess) {
           confidence: s.confidence, observed_via: s.observed_via,
           lat: s.lat, lng: s.lng, radius_m: s.radius_m, zone: s.zone,
           reviewed_at: s.reviewed_at, accidental: s.accidental,
-          hidden: !!s.board_hidden
+          hidden: !!s.board_hidden, match_state: s.match_state || 'unknown',
+          media: listMediaForSighting(s.id).filter((m) => (m.mime || '').startsWith('image/')).slice(0, 4)
+            .map((m) => ({ id: m.id, mime: m.mime }))
         }))
       };
     })() : null,
@@ -1375,6 +1377,7 @@ async function handleSightingReview(req, res, sess, sightingId) {
   const whenText = body.whenText === undefined ? undefined : str(body.whenText, 80);
   const areaText = body.areaText === undefined ? undefined : str(body.areaText, 120);
   const direction = body.direction === undefined ? undefined : str(body.direction, 80);
+  const matchState = ['unknown', 'match', 'other'].includes(body.matchState) ? body.matchState : null;
 
   if (status === 'verified') {
     if (!publicTitle) return sendError(res, 400, 'public title required to verify');
@@ -1391,7 +1394,7 @@ async function handleSightingReview(req, res, sess, sightingId) {
     zone: status === 'verified' ? zone : null,
     reviewerTag: sess.tag, reviewerTier: sess.tier,
     accidental: accidental ? 1 : 0,
-    whenText, areaText, direction
+    whenText, areaText, direction, matchState
   });
   auditReq(req, sess, `sighting.${action}`, 'sighting', sightingId, { status });
 
@@ -1622,6 +1625,27 @@ async function handleCaseDetailsSave(req, res, sess) {
   auditReq(req, sess, 'settings.case_details', 'settings', 'case_details', {});
   broadcastPublicChanged();
   sendJSON(res, 200, { ok: true, caseDetails: next });
+}
+
+// ---------- sighting identity ----------
+// match_state: 'unknown' (default) | 'match' (confirmed the missing
+// person) | 'other' (confirmed a different person — e.g. a lookalike).
+// 'other' sightings stay on the investigator board but never reach the
+// public feed.
+async function handleSightingMatch(req, res, sess) {
+  if (!isInvestigator(sess.tier)) return sendError(res, 403, 'investigator access required');
+  const body = await readBody(req);
+  const id = str(body.id, 64);
+  const match = str(body.match, 20);
+  const sighting = id ? getSighting(id) : null;
+  if (!sighting) return sendError(res, 404, 'unknown sighting');
+  if (!['unknown', 'match', 'other'].includes(match)) return sendError(res, 400, 'invalid match state');
+  const crossedBoundary = (sighting.match_state || 'unknown') === 'other' || match === 'other';
+  setSightingMatch(id, match);
+  auditReq(req, sess, 'sighting.match', 'sighting', id, { match });
+  hub.broadcast('ops-investigators', 'sighting.updated', { id, status: 'match' });
+  if (crossedBoundary) broadcastPublicChanged();
+  sendJSON(res, 200, { ok: true });
 }
 
 async function handleBoardItem(req, res, sess) {
@@ -2102,6 +2126,9 @@ const server = createServer(async (req, res) => {
       // ---- team + admin: sighting intake & review (shared gating) ----
       if (pathname === '/api/ops/sightings' && method === 'POST') {
         return await handleSightingCreateOps(req, res, sess);
+      }
+      if (pathname === '/api/ops/sightings/match' && method === 'POST') {
+        return await handleSightingMatch(req, res, sess);
       }
       const sightingMatch = pathname.match(/^\/api\/ops\/sightings\/([A-Za-z0-9-]+)\/review$/);
       if (sightingMatch && method === 'POST') {
