@@ -607,3 +607,14 @@ html, body { overflow-x: clip; }
   .invest-tb-controls { gap: 8px; }
 }
 
+
+/* forensic metadata + publish block */
+.pill-red { background: #fde8e8; color: #b3261e; }
+.forensic-details { margin-top: 10px; border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; }
+.forensic-details summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.forensic-details dl { display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px; margin: 10px 0 2px; font-size: 12.5px; }
+.forensic-details dt { color: var(--muted); font-weight: 600; }
+.forensic-details dd { margin: 0; word-break: break-all; }
+.publish-block-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.publish-block-check { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 4px; font-size: 13px; color: var(--ink); cursor: pointer; }
+.publish-block-check input { margin-top: 2px; accent-color: #b3261e; }

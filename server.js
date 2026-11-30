@@ -58,7 +58,7 @@ import {
   createRecoveryCode, findRecoveryCode, consumeRecoveryCode, listRecoveryCodes, deleteRecoveryCodes,
   ensureBoardLanes, listBoardLanes, listBoardItems, upsertBoardItem, deleteBoardItem,
   createBoardLane, renameBoardLane, deleteBoardLane, reorderBoardLanes, listAllSightingsOps,
-  setSightingBoardHidden, setSightingMatch, setSightingOccurredAt, setSightingFollowUp, deleteEnrollmentCode, listSearchZones, createSearchZone, deleteSearchZone, sightingSubmitIps
+  setSightingBoardHidden, setSightingMatch, setSightingOccurredAt, setSightingFollowUp, deleteEnrollmentCode, listSearchZones, createSearchZone, deleteSearchZone, sightingSubmitIps, setSightingPublishBlocked
 } from './lib/db.js';
 import {
   registrationOptions, authenticationOptions, verifyRegistration, verifyAuthentication,
@@ -376,7 +376,7 @@ function pendingForTier(tier) {
   // investigators and admin both see reporter contact — following up on
   // reports is their job
   const ips = sightingSubmitIps();
-  return listPendingSightings().map((r) => ({ ...r, submit_ip: ips[r.id] || null, media: listMediaForSighting(r.id) }));
+  return listPendingSightings().map((r) => ({ ...r, submit_ip: r.submit_ip || ips[r.id] || null, media: listMediaForSighting(r.id) }));
 }
 
 function opsState(sess) {
@@ -454,7 +454,12 @@ function opsState(sess) {
           hidden: !!s.board_hidden, match_state: s.match_state || 'unknown',
           occurred_at: s.occurred_at, follow_up: !!s.follow_up,
           submitter_hash: s.submitter_hash || null,
-          submit_ip: submitIps[s.id] || null,
+          submit_ip: s.submit_ip || submitIps[s.id] || null,
+          submitter_ua: s.submitter_ua || null,
+          submitter_lang: s.submitter_lang || null,
+          submitter_country: s.submitter_country || null,
+          submitter_referer: s.submitter_referer || null,
+          publish_blocked: !!s.publish_blocked,
           media: listMediaForSighting(s.id).filter((m) => (m.mime || '').startsWith('image/')).slice(0, 4)
             .map((m) => ({ id: m.id, mime: m.mime }))
         }))
@@ -1319,6 +1324,14 @@ async function handleMediaServe(req, res, sess, mediaId) {
 
 async function handlePublicSightingSubmit(req, res, sess) {
   const ip = clientIp(req);
+  // forensic metadata — investigator+ only, never leaves the team tier.
+  // Captured at submit time so it survives even if audit retention sweeps.
+  const submitIp = ip === 'unknown' ? null : ip;
+  const submitterUa = str(req.headers['user-agent'], 300) || null;
+  const submitterLang = str(req.headers['accept-language'], 120) || null;
+  const cfCountry = String(req.headers['cf-ipcountry'] || '').toUpperCase();
+  const submitterCountry = /^[A-Z]{2}$/.test(cfCountry) ? cfCountry : null;
+  const submitterReferer = str(req.headers['referer'], 300) || null;
   // civilians: 5/hour per IP. team/admin: 30/hour per session — trusted
   // reporters can submit multiple sightings during an active search.
   const limitKey = sess ? `sighting:sess:${sess.id}` : `sighting:ip:${ip}`;
@@ -1351,7 +1364,8 @@ async function handlePublicSightingSubmit(req, res, sess) {
     reporterTag: sess?.tag || null,
     confidence, observedVia,
     lat: (repLat != null && repLng != null) ? repLat : null,
-    lng: (repLat != null && repLng != null) ? repLng : null
+    lng: (repLat != null && repLng != null) ? repLng : null,
+    submitIp, submitterUa, submitterLang, submitterCountry, submitterReferer
   });
   auditReq(req, sess, 'sighting.submit', 'sighting', sighting.id, { source: sighting.source });
   hub.broadcast('ops-investigators', 'sighting.pending', { id: sighting.id, createdAt: sighting.created_at });
@@ -1408,6 +1422,9 @@ async function handleSightingReview(req, res, sess, sightingId) {
     accidental: accidental ? 1 : 0,
     whenText, areaText, direction, matchState, occurredAt
   });
+  if (body.publishBlocked !== undefined) {
+    setSightingPublishBlocked(sightingId, body.publishBlocked === true || body.publishBlocked === 'true' || body.publishBlocked === 1);
+  }
   auditReq(req, sess, `sighting.${action}`, 'sighting', sightingId, { status });
 
   hub.broadcast('ops-investigators', 'sighting.updated', { id: sightingId, status });
@@ -1654,6 +1671,22 @@ async function handleSightingFollowUp(req, res, sess) {
 }
 
 // ---------- sighting identity ----------
+// publish_blocked: hard gate — blocked sightings can NEVER reach the
+// public/family feed regardless of status or match state. For
+// accusations, restricted info, or anything unsafe to publish.
+async function handleSightingPublishBlock(req, res, sess) {
+  if (!isInvestigator(sess.tier)) return sendError(res, 403, 'investigator access required');
+  const body = await readBody(req);
+  const id = str(body.id, 64);
+  const sighting = id ? getSighting(id) : null;
+  if (!sighting) return sendError(res, 404, 'unknown sighting');
+  const blocked = body.blocked === true || body.blocked === 'true' || body.blocked === 1;
+  setSightingPublishBlocked(id, blocked);
+  auditReq(req, sess, blocked ? 'sighting.publish-block' : 'sighting.publish-unblock', 'sighting', id, {});
+  hub.broadcast('ops-investigators', 'sighting.changed', { id, ts: now() });
+  sendJSON(res, 200, { ok: true });
+}
+
 // match_state: 'unknown' (default) | 'match' (confirmed the missing
 // person) | 'other' (confirmed a different person — e.g. a lookalike).
 // 'other' sightings stay on the investigator board but never reach the
@@ -2187,6 +2220,9 @@ const server = createServer(async (req, res) => {
       }
       if (pathname === '/api/ops/sightings/match' && method === 'POST') {
         return await handleSightingMatch(req, res, sess);
+      }
+      if (pathname === '/api/ops/sightings/publish-block' && method === 'POST') {
+        return await handleSightingPublishBlock(req, res, sess);
       }
       const sightingMatch = pathname.match(/^\/api\/ops\/sightings\/([A-Za-z0-9-]+)\/review$/);
       if (sightingMatch && method === 'POST') {

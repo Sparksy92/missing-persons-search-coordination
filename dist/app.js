@@ -1021,7 +1021,7 @@ function renderSightings() {
     el.innerHTML = `
       <div class="flow-card">
         <header><strong>${esc(s.public_title || s.area_text || 'Report')}</strong>
-          <span class="flow-pills"><span class="pill ${sclass}">${slabel}</span>${s.follow_up ? '<span class="pill pill-amber">FOLLOW UP</span>' : ''}${mlabel ? `<span class="pill ${mclass}">${mlabel}</span>` : ''}</span></header>
+          <span class="flow-pills"><span class="pill ${sclass}">${slabel}</span>${s.follow_up ? '<span class="pill pill-amber">FOLLOW UP</span>' : ''}${s.publish_blocked ? '<span class="pill pill-red">RESTRICTED</span>' : ''}${mlabel ? `<span class="pill ${mclass}">${mlabel}</span>` : ''}</span></header>
         <p class="flow-sub">${esc(s.when_text || '—')}${s.area_text ? ' · ' + esc(s.area_text) : ''}${s.direction ? ' · ' + esc(s.direction) : ''}</p>
         <div class="flow-meta">
           ${thumb ? `<img class="flow-thumb" src="/api/ops/media/${esc(thumb.id)}" alt="" loading="lazy" />` : ''}
@@ -1185,6 +1185,7 @@ function boardCardHtml(s, distToNext) {
       <small class="board-card-area">${esc(s.area_text || s.zone || 'area unknown')}${s.direction ? ' · ' + esc(s.direction) : ''}</small>
       <div class="board-card-meta">
         ${s.follow_up ? '<span class="pill pill-amber">FOLLOW UP</span>' : ''}
+        ${s.publish_blocked ? '<span class="pill pill-red">RESTRICTED</span>' : ''}
         ${mlabel ? `<span class="pill ${mclass}">${mlabel}</span>` : ''}
         ${s.confidence ? `<span class="pill pill-neutral">${esc(s.confidence)}</span>` : ''}
         ${ev ? `<span class="board-event">🕒 ${esc(ev)}</span>` : ''}
@@ -1392,6 +1393,18 @@ async function boardNudge(sid, dir) {
   } catch (e) { showToast(e.message || 'move failed'); }
 }
 
+
+// forensic submit metadata — investigator+ only, never in public payloads
+function forensicHtml(s) {
+  const rows = [
+    ['Submit IP', s.submit_ip], ['Fingerprint', s.submitter_hash],
+    ['User agent', s.submitter_ua], ['Language', s.submitter_lang],
+    ['Country (CDN)', s.submitter_country], ['Referred from', s.submitter_referer]
+  ].filter(([, v]) => v);
+  if (!rows.length) return '';
+  return `<details class="forensic-details"><summary>Forensic metadata — never published</summary><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(String(v))}</dd>`).join('')}</dl></details>`;
+}
+
 function boardCardModal(s) {
   const canEdit = isInvestigator();
   const item = boardItemFor(s.id);
@@ -1409,7 +1422,7 @@ function boardCardModal(s) {
       ${canEdit ? `
       <p><b>Full report:</b> ${esc(s.detail || '—')}</p>
       ${s.contact ? `<p><b>Contact (restricted):</b> ${esc(s.contact)}</p>` : ''}
-      <p><b>Reporter:</b> ${esc(s.reporter_tag || 'anonymous')} · filed ${esc(fmtTime(s.created_at))} · reviewed ${esc(fmtTime(s.reviewed_at))}${s.reviewed_by_tag ? ' by ' + esc(s.reviewed_by_tag) : ''}${s.submit_ip ? ` · IP ${esc(s.submit_ip)}` : ''}${s.submitter_hash ? ` · fingerprint ${esc(s.submitter_hash.slice(0, 12))}` : ''}</p>` : ''}
+      <p><b>Reporter:</b> ${esc(s.reporter_tag || 'anonymous')} · filed ${esc(fmtTime(s.created_at))} · reviewed ${esc(fmtTime(s.reviewed_at))}${s.reviewed_by_tag ? ' by ' + esc(s.reviewed_by_tag) : ''}${s.submit_ip ? ` · IP ${esc(s.submit_ip)}` : ''}${s.submitter_hash ? ` · fingerprint ${esc(s.submitter_hash.slice(0, 12))}` : ''}</p>${canEdit ? forensicHtml(s) : ''}` : ''}
       ${(s.media || []).length ? `<div class="board-modal-media">${s.media.map((m) => `<a href="/api/ops/media/${esc(m.id)}" target="_blank" rel="noopener"><img src="/api/ops/media/${esc(m.id)}" alt="report photo" loading="lazy" /></a>`).join('')}</div>` : ''}
     </div>
     ${canEdit ? `
@@ -1420,6 +1433,12 @@ function boardCardModal(s) {
         <button type="button" class="button button-small ${s.match_state === 'match' ? 'button-primary' : 'button-secondary'}" data-action="sighting-match" data-sid="${esc(s.id)}" data-match="match">✓ Missing person</button>
         <button type="button" class="button button-small ${s.match_state === 'other' ? 'button-primary' : 'button-secondary'}" data-action="sighting-match" data-sid="${esc(s.id)}" data-match="other">✗ Different person</button>
         <button type="button" class="button button-small ${!s.match_state || s.match_state === 'unknown' ? 'button-primary' : 'button-secondary'}" data-action="sighting-match" data-sid="${esc(s.id)}" data-match="unknown">? Unclear</button>
+      </div>
+      <div class="publish-block-row">
+        <button type="button" class="board-filter${s.publish_blocked ? ' active' : ''}" data-action="sighting-publish-block" data-sid="${esc(s.id)}" data-blocked="${s.publish_blocked ? '0' : '1'}">
+          ${s.publish_blocked ? '⛔ Blocked — click to allow publishing' : 'Block from public feed (accusation / restricted)'}
+        </button>
+        ${s.publish_blocked ? '<span class="pill pill-red">NEVER PUBLISHES</span>' : ''}
       </div>
     </div>
     <div class="form-grid">
@@ -2725,6 +2744,7 @@ function reviewModal(sighting) {
       <p><b>When:</b> ${esc(sighting.when_text || '—')} · <b>Area:</b> ${esc(sighting.area_text || '—')}${sighting.direction ? ` · <b>Direction:</b> ${esc(sighting.direction)}` : ''}</p>
       <p><b>Confidence:</b> ${esc(sighting.confidence || '—')} · <b>Source:</b> ${esc(sighting.observed_via === 'self' ? 'direct observation' : sighting.observed_via === 'other' ? 'secondhand' : sighting.observed_via === 'item' ? 'found item' : '—')}</p>
       ${sighting.contact ? `<p><b>Contact (restricted):</b> ${esc(sighting.contact)}</p>` : ''}
+      ${forensicHtml(sighting)}
       ${(sighting.media || []).length ? `<div class="evidence-grid">${sighting.media.map((m) => `<a href="/api/ops/media/${esc(m.id)}" target="_blank" rel="noopener"><img class="evidence-thumb" src="/api/ops/media/${esc(m.id)}" alt="${esc(m.filename || 'evidence photo')}" loading="lazy" /><small>${esc(m.filename || 'photo')} · ${esc(m.uploader_tag)}</small></a>`).join('')}</div>` : ''}
     </div>
     <form class="form-grid" id="review-form">
@@ -2752,6 +2772,7 @@ function reviewModal(sighting) {
       <label>Public radius (meters)<input name="radiusM" type="range" min="400" max="5000" step="100" value="${sighting.radius_m || 800}" /><output id="radius-out">${sighting.radius_m || 800} m</output></label>
       <input type="hidden" name="lat" id="review-lat" value="${pinLat ?? ''}" />
       <input type="hidden" name="lng" id="review-lng" value="${pinLng ?? ''}" />
+      <label class="publish-block-check"><input type="checkbox" name="publishBlocked" ${sighting.publish_blocked ? 'checked' : ''} /> <b>Never publish publicly</b> — accusation, restricted info, or unsafe to share. Stays internal regardless of review status.</label>
       <div class="modal-actions review-actions-row">
         <button type="button" class="button button-secondary" data-action="close-modal">Cancel</button>
         <button type="button" class="button button-secondary" data-review="escalate">Escalate</button>
@@ -2798,7 +2819,10 @@ async function submitReview(action) {
     areaText: fd.get('areaText'),
     direction: fd.get('direction'),
     matchState: fd.get('matchState') || 'unknown',
-    occurredAt: fd.get('occurredAt') ? new Date(fd.get('occurredAt')).getTime() : null
+    occurredAt: fd.get('occurredAt') ? new Date(fd.get('occurredAt')).getTime() : null,
+    // only send when it changes something — unchecked on a never-blocked
+    // report must not silently write publish_blocked=0
+    publishBlocked: fd.get('publishBlocked') ? true : (boardSightingById(state.reviewTarget)?.publish_blocked ? false : undefined)
   };
   try {
     await api(`/api/ops/sightings/${state.reviewTarget}/review`, { method: 'POST', body });
@@ -3306,6 +3330,18 @@ document.addEventListener('click', (event) => {
       break;
     }
     case 'board-nudge': boardNudge(el.dataset.sid || state.boardModalSid, Number(el.dataset.dir) || 1); break;
+    case 'sighting-publish-block': {
+      const blocked = el.dataset.blocked === '1';
+      api('/api/ops/sightings/publish-block', { method: 'POST', body: { id: el.dataset.sid, blocked } })
+        .then(() => {
+          showToast(blocked ? 'Blocked — will never reach the public feed' : 'Publishing allowed again');
+          const s2 = boardSightingById(el.dataset.sid);
+          if (s2 && state.boardModalSid === s2.id) openModal(boardCardModal(s2));
+          refetchOps();
+        })
+        .catch((e) => showToast(e.message || 'failed'));
+      break;
+    }
     case 'sighting-match': {
       const sid = el.dataset.sid || state.boardModalSid;
       const match = el.dataset.match;
