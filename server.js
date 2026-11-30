@@ -58,7 +58,7 @@ import {
   createRecoveryCode, findRecoveryCode, consumeRecoveryCode, listRecoveryCodes, deleteRecoveryCodes,
   ensureBoardLanes, listBoardLanes, listBoardItems, upsertBoardItem, deleteBoardItem,
   createBoardLane, renameBoardLane, deleteBoardLane, reorderBoardLanes, listAllSightingsOps,
-  setSightingBoardHidden, setSightingMatch, setSightingOccurredAt, setSightingFollowUp, deleteEnrollmentCode, listSearchZones, createSearchZone, deleteSearchZone
+  setSightingBoardHidden, setSightingMatch, setSightingOccurredAt, setSightingFollowUp, deleteEnrollmentCode, listSearchZones, createSearchZone, deleteSearchZone, sightingSubmitIps
 } from './lib/db.js';
 import {
   registrationOptions, authenticationOptions, verifyRegistration, verifyAuthentication,
@@ -375,7 +375,8 @@ function pendingForTier(tier) {
   if (!isInvestigator(tier)) return [];
   // investigators and admin both see reporter contact — following up on
   // reports is their job
-  return listPendingSightings().map((r) => ({ ...r, media: listMediaForSighting(r.id) }));
+  const ips = sightingSubmitIps();
+  return listPendingSightings().map((r) => ({ ...r, submit_ip: ips[r.id] || null, media: listMediaForSighting(r.id) }));
 }
 
 function opsState(sess) {
@@ -430,6 +431,7 @@ function opsState(sess) {
     // here and renders a read-only verified timeline from `sightings`.
     board: isInvestigator(sess.tier) ? (() => {
       ensureBoardLanes();
+      const submitIps = sightingSubmitIps();
       return {
         lanes: listBoardLanes().map((l) => ({ id: l.id, name: l.name, sort: l.sort })),
         items: listBoardItems().map((i) => ({
@@ -451,6 +453,8 @@ function opsState(sess) {
           reviewed_at: s.reviewed_at, accidental: s.accidental,
           hidden: !!s.board_hidden, match_state: s.match_state || 'unknown',
           occurred_at: s.occurred_at, follow_up: !!s.follow_up,
+          submitter_hash: s.submitter_hash || null,
+          submit_ip: submitIps[s.id] || null,
           media: listMediaForSighting(s.id).filter((m) => (m.mime || '').startsWith('image/')).slice(0, 4)
             .map((m) => ({ id: m.id, mime: m.mime }))
         }))

@@ -1409,7 +1409,7 @@ function boardCardModal(s) {
       ${canEdit ? `
       <p><b>Full report:</b> ${esc(s.detail || '—')}</p>
       ${s.contact ? `<p><b>Contact (restricted):</b> ${esc(s.contact)}</p>` : ''}
-      <p><b>Reporter:</b> ${esc(s.reporter_tag || 'anonymous')} · filed ${esc(fmtTime(s.created_at))} · reviewed ${esc(fmtTime(s.reviewed_at))}${s.reviewed_by_tag ? ' by ' + esc(s.reviewed_by_tag) : ''}</p>` : ''}
+      <p><b>Reporter:</b> ${esc(s.reporter_tag || 'anonymous')} · filed ${esc(fmtTime(s.created_at))} · reviewed ${esc(fmtTime(s.reviewed_at))}${s.reviewed_by_tag ? ' by ' + esc(s.reviewed_by_tag) : ''}${s.submit_ip ? ` · IP ${esc(s.submit_ip)}` : ''}${s.submitter_hash ? ` · fingerprint ${esc(s.submitter_hash.slice(0, 12))}` : ''}</p>` : ''}
       ${(s.media || []).length ? `<div class="board-modal-media">${s.media.map((m) => `<a href="/api/ops/media/${esc(m.id)}" target="_blank" rel="noopener"><img src="/api/ops/media/${esc(m.id)}" alt="report photo" loading="lazy" /></a>`).join('')}</div>` : ''}
     </div>
     ${canEdit ? `
@@ -2720,7 +2720,7 @@ function reviewModal(sighting) {
     <p class="eyebrow">TEAM REVIEW · ${esc(sighting.status.toUpperCase())}</p>
     <h2 id="modal-title">Review report</h2>
     <div class="review-detail">
-      <p><b>Submitted:</b> ${esc(fmtTime(sighting.created_at))} · source: ${esc(sighting.source)}${sighting.reporter_tag ? ` · by ${esc(sighting.reporter_tag)}` : ''}</p>
+      <p><b>Submitted:</b> ${esc(fmtTime(sighting.created_at))} · source: ${esc(sighting.source)}${sighting.reporter_tag ? ` · by ${esc(sighting.reporter_tag)}` : ''}${sighting.submit_ip ? ` · IP ${esc(sighting.submit_ip)}` : ''}${sighting.submitter_hash ? ` · fingerprint ${esc(sighting.submitter_hash.slice(0, 12))}` : ''}</p>
       <p><b>Observation:</b> ${esc(sighting.detail || '—')}</p>
       <p><b>When:</b> ${esc(sighting.when_text || '—')} · <b>Area:</b> ${esc(sighting.area_text || '—')}${sighting.direction ? ` · <b>Direction:</b> ${esc(sighting.direction)}` : ''}</p>
       <p><b>Confidence:</b> ${esc(sighting.confidence || '—')} · <b>Source:</b> ${esc(sighting.observed_via === 'self' ? 'direct observation' : sighting.observed_via === 'other' ? 'secondhand' : sighting.observed_via === 'item' ? 'found item' : '—')}</p>
