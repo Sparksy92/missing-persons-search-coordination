@@ -616,5 +616,6 @@ html, body { overflow-x: clip; }
 .forensic-details dt { color: var(--muted); font-weight: 600; }
 .forensic-details dd { margin: 0; word-break: break-all; }
 .publish-block-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
-.publish-block-check { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 4px; font-size: 13px; color: var(--ink); cursor: pointer; }
-.publish-block-check input { margin-top: 2px; accent-color: #b3261e; }
+.form-grid label.publish-block-check { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; margin: 12px 0 4px; font-size: 13px; font-weight: 400; color: var(--ink); cursor: pointer; }
+.publish-block-check input[type="checkbox"] { padding: 0; border: 0; margin: 2px 0 0; accent-color: #b3261e; }
+.publish-block-check b { font-weight: 700; }
